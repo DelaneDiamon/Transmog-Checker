@@ -78,7 +78,8 @@ jobs:
           curl -fsSL -o "$RUNNER_TEMP/release.sh" \
             https://raw.githubusercontent.com/BigWigsMods/packager/01e8631a69c69d7654c788d152630d5fed9e3812/release.sh
           # The packager skips a branch push whose HEAD is tagged, so it is told this is the tag's build
-          if ! GITHUB_REF="refs/tags/$NEXT_TAG" GITHUB_REF_NAME="$NEXT_TAG" bash "$RUNNER_TEMP/release.sh"; then
+          # -n ":{project-version}": default zip name, plain version as the Wago label (no "-forever" suffix)
+          if ! GITHUB_REF="refs/tags/$NEXT_TAG" GITHUB_REF_NAME="$NEXT_TAG" bash "$RUNNER_TEMP/release.sh" -n ":{project-version}"; then
             echo "::warning title=Wago upload failed::$NEXT_TAG was not uploaded to Wago Addons; the GitHub release and CurseForge are unaffected. See this step's log."
             exit 1
           fi
