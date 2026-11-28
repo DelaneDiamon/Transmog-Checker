@@ -7,6 +7,7 @@
 ## OptionalDeps: LibStub, LibAHTab
 ## IconAtlas: lootroll-icon-transmog
 ## AddonCompartmentFunc: TransmogChecker_OpenSettings
+## X-Wago-ID: n6VYnoNd
 
 Libs/LibStub/LibStub.lua
 Libs/LibAHTab/LibAHTab.lua

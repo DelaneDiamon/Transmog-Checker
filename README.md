@@ -60,7 +60,7 @@ TransmogChecker is available in English, German, French, Italian, Spanish (EU an
 
 ## Install
 
-Install it with the CurseForge app, or download the zip from CurseForge and put the `TransmogChecker` folder into `World of Warcraft\_forever_\Interface\AddOns`. Then restart the game or type `/reload`.
+Install it with the CurseForge app, or download the zip from CurseForge or Wago Addons and put the `TransmogChecker` folder into `World of Warcraft\_forever_\Interface\AddOns`. Then restart the game or type `/reload`.
 
 ## Known limits
 

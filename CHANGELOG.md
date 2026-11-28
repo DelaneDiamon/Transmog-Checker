@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1 (2026-11-28)
+
+- Also published on Wago Addons.
+
 ## 1.1.0 (2026-11-27)
 
 - New: TransmogChecker is available in German, French, Italian, Spanish (EU and Latin America), Portuguese (Brazil), Russian, Korean, Simplified Chinese and Traditional Chinese.

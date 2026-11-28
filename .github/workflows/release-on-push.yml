@@ -58,3 +58,27 @@ jobs:
           name: ${{ steps.vars.outputs.next_tag }}
           target_commitish: ${{ github.sha }}
           body_path: ${{ runner.temp }}/release-notes.md
+
+      # Wago Addons only: the BigWigs packager builds the zip from the new tag and uploads it.
+      # No CurseForge key (CurseForge builds from the tag itself) and no GitHub token (the release above stays as it is).
+      # A Wago failure leaves the tag, the release and CurseForge as they are, with a warning on the run.
+      - name: Upload to Wago Addons
+        continue-on-error: true
+        shell: bash
+        env:
+          WAGO_API_TOKEN: ${{ secrets.WAGO_API_TOKEN }}
+          NEXT_TAG: ${{ steps.vars.outputs.next_tag }}
+        run: |
+          if [ -z "$WAGO_API_TOKEN" ]; then
+            echo "::notice title=Wago upload skipped::The WAGO_API_TOKEN secret is not set."
+            exit 0
+          fi
+          git fetch --tags --force
+          # BigWigsMods/packager v2.7.0
+          curl -fsSL -o "$RUNNER_TEMP/release.sh" \
+            https://raw.githubusercontent.com/BigWigsMods/packager/01e8631a69c69d7654c788d152630d5fed9e3812/release.sh
+          # The packager skips a branch push whose HEAD is tagged, so it is told this is the tag's build
+          if ! GITHUB_REF="refs/tags/$NEXT_TAG" GITHUB_REF_NAME="$NEXT_TAG" bash "$RUNNER_TEMP/release.sh"; then
+            echo "::warning title=Wago upload failed::$NEXT_TAG was not uploaded to Wago Addons; the GitHub release and CurseForge are unaffected. See this step's log."
+            exit 1
+          fi
