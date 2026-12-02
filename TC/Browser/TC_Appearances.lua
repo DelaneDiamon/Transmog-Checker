@@ -538,6 +538,72 @@ local function slotOfCategory(category)
     end
 end
 
+-- The category of an appearance by its sources: the categoryID
+-- GetSourceInfo gives for the first of GetAllAppearanceSources that answers;
+-- nil for a hidden visual (isHideVisual) and when no source answers.
+local function categoryOfSources(appearanceID)
+    local TCol = C_TransmogCollection
+    if not (TCol and TCol.GetAllAppearanceSources and TCol.GetSourceInfo) then return nil end
+    local sources = TCol.GetAllAppearanceSources(appearanceID)
+    for _, sourceID in ipairs(type(sources) == "table" and sources or {}) do
+        local info = TCol.GetSourceInfo(sourceID)
+        if type(info) == "table" and info.categoryID then
+            if info.isHideVisual then return nil end
+            return info.categoryID
+        end
+    end
+end
+
+-- Measured in game on 2026-12-02 (/tcprobe why, item 3291): the client's
+-- list of a category, and its totals, can leave out an appearance whose
+-- source says it belongs there (appearance 64241, legs: 323 listed, none of
+-- them it), so a look the scan finds for sale had no tile. Of ids (a set of
+-- appearance ids), those list (List's answer for the slot) lacks whose
+-- sources' category is one List reads for the slot (types: as for List),
+-- as List gives them, by id ascending: each one's place in its category
+-- (categories) follows the list's last there, so they come after the list
+-- in Collections' order. known: kept by the caller per slot, by id, the
+-- look (the same table on every call, with what ItemIDs and the armor types
+-- keep on it) or false for no tile, so each id's sources are read once. Only
+-- a category answered is kept: a raise or a nil answer (no source answered,
+-- a hidden visual) gives no tile this time and is asked again on the next
+-- call; the first raise is answered second.
+function Appearances.Unlisted(slot, list, ids, types, known)
+    local out, entry = {}, TC.Slots[slot]
+    if not entry then return out end
+    known = known or {}
+    local own, err = {}, nil
+    for _, category in ipairs(categoriesOf(slot, entry, nil, types)) do own[category] = true end
+    local listed, last, missing = {}, {}, {}
+    for _, appearance in ipairs(list) do
+        listed[appearance.id] = true
+        for category, rank in pairs(appearance.categories) do
+            if rank > (last[category] or 0) then last[category] = rank end
+        end
+    end
+    for id in pairs(ids) do
+        if not listed[id] then missing[#missing + 1] = id end
+    end
+    table.sort(missing)
+    for _, id in ipairs(missing) do
+        if known[id] == nil then
+            local ok, category = pcall(categoryOfSources, id)
+            if not ok then err = err or category
+            elseif category ~= nil then
+                known[id] = own[category] and { id = id, slot = slot, category = category, categories = {} } or false
+            end
+        end
+        local appearance = known[id]
+        if appearance then
+            local category = appearance.category
+            last[category] = (last[category] or 0) + 1
+            appearance.categories[category] = last[category]
+            out[#out + 1] = appearance
+        end
+    end
+    return out, err
+end
+
 -- What an item says of its appearance (TC-15), the one rule the item
 -- tooltip uses: nil when the item has no appearance; else { appearance
 -- ({ id, slot, category }, as List gives them, for Sources), sourceID,
@@ -917,35 +983,59 @@ function Appearances.Items(appearance, done)
     end)
 end
 
--- The appearance's sources in the category List read it from, each the
--- client's AppearanceSourceInfo (GetAppearanceSources,
--- TransmogItemsDocumentation.lua:212-228: sourceID, itemID, isCollected,
--- sourceType, name and quality once the item is loaded), in Collections'
--- order (CollectionWardrobeUtil.SortSources, as GetSortedAppearanceSources
--- sorts them, Blizzard_FrameXMLUtil/CollectionsUtil.lua:43-89). An order
--- function that fails leaves the client's order; no answer is an empty list.
-function Appearances.Sources(appearance)
-    local TCol = C_TransmogCollection
-    local entry = TC.Slots[appearance.slot]
-    if not (TCol and TCol.GetAppearanceSources and entry) then return {} end
-    local category = appearance.category or categoryValue(entry.categories[1])
-    local sources = TCol.GetAppearanceSources(appearance.id, category, location(entry.slotID))
-    if type(sources) ~= "table" then return {} end
+-- Sorted in Collections' order (CollectionWardrobeUtil.SortSources, as
+-- GetSortedAppearanceSources sorts them, Blizzard_FrameXMLUtil/
+-- CollectionsUtil.lua:43-89); an order function that fails leaves the
+-- client's order.
+local function sortedSources(sources)
     local sort = CollectionWardrobeUtil and CollectionWardrobeUtil.SortSources
     local ok, sorted = false, nil
     if sort then ok, sorted = pcall(sort, sources) end
     return ok and type(sorted) == "table" and sorted or sources
 end
 
+-- The appearance's sources in the category List read it from
+-- (GetAppearanceSources), sorted; nil when the client answers none.
+local function categorySources(appearance)
+    local TCol = C_TransmogCollection
+    local entry = TC.Slots[appearance.slot]
+    if not (TCol and TCol.GetAppearanceSources and entry) then return nil end
+    local category = appearance.category or categoryValue(entry.categories[1])
+    local sources = TCol.GetAppearanceSources(appearance.id, category, location(entry.slotID))
+    if type(sources) ~= "table" or not sources[1] then return nil end
+    return sortedSources(sources)
+end
+
+-- The appearance's sources, each the client's AppearanceSourceInfo
+-- (TransmogItemsDocumentation.lua:212-228: sourceID, itemID, isCollected,
+-- sourceType, name and quality once the item is loaded), in Collections'
+-- order: those of the category List read it from. A look the client's list
+-- leaves out (Unlisted, measured on 2026-12-02) may get none there (unknown
+-- in game); then, as for any appearance the category answers none for,
+-- those of GetAllAppearanceSources, each GetSourceInfo's answer (the same
+-- AppearanceSourceInfo). No answer is an empty list.
+function Appearances.Sources(appearance)
+    local sources = categorySources(appearance)
+    if sources then return sources end
+    local TCol = C_TransmogCollection
+    if not (TCol and TCol.GetAllAppearanceSources and TCol.GetSourceInfo) then return {} end
+    local all, infos = TCol.GetAllAppearanceSources(appearance.id), {}
+    for _, sourceID in ipairs(type(all) == "table" and all or {}) do
+        local info = TCol.GetSourceInfo(sourceID)
+        if type(info) == "table" then infos[#infos + 1] = info end
+    end
+    return sortedSources(infos)
+end
+
 -- The source a tile is dressed with: the first of the category's sources
 -- after Collections' sort, or else any source of the appearance
 -- (WardrobeItemsCollectionMixin:GetAnAppearanceSourceFromVisual, as the
--- probe's tiles used it).
+-- probe's tiles used it), which also dresses a look the list leaves out.
 function Appearances.DisplaySource(appearance)
     local TCol = C_TransmogCollection
     if not (TCol and TC.Slots[appearance.slot]) then return nil end
-    local sources = Appearances.Sources(appearance)
-    if sources[1] then return sources[1].sourceID end
+    local sources = categorySources(appearance)
+    if sources then return sources[1].sourceID end
     local all = TCol.GetAllAppearanceSources and TCol.GetAllAppearanceSources(appearance.id)
     return type(all) == "table" and all[1] or nil
 end

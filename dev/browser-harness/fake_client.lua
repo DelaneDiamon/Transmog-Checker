@@ -172,7 +172,12 @@ end
 --                   filters leave out, so below it only for that category.
 --                   An appearance whose unlisted is true is counted in both
 --                   totals and never listed (a category short for another
---                   reason, TC-43 QA E1).
+--                   reason, TC-43 QA E1). One whose outsideList is true is
+--                   never listed and left out of both totals, its sources
+--                   still naming the category (measured in game on
+--                   2026-12-02: appearance 64241, legs 323 of 323, none of
+--                   them it); one whose sourcesNil is true gets nil from
+--                   GetAppearanceSources.
 --   filterLag      when a SetSearchAndFilterCategory write reaches a list
 --                   read: nil at once, "frame" on the next frame, "never"
 --   filterCategoryFires  SetSearchAndFilterCategory fires
@@ -211,10 +216,11 @@ function Fake.new(opts)
     end
     c.collectedSources = collectedSources
     -- the inventory slot each source is worn in
-    c.slotOfSource, c.categoryOfSource = {}, {}
+    c.slotOfSource, c.categoryOfSource, c.appearanceOfSource = {}, {}, {}
     for _, a in ipairs(appearances) do
-        for _, source in ipairs(a.sources) do
+        for i, source in ipairs(a.sources) do
             c.slotOfSource[source], c.categoryOfSource[source] = SLOT_OF_CATEGORY[a.category], a.category
+            c.appearanceOfSource[source] = { a, i }
         end
     end
 
@@ -1556,7 +1562,8 @@ function Fake.new(opts)
             -- the client's own order is by id, descending: not Collections' order
             for i = #appearances, 1, -1 do
                 local a = appearances[i]
-                if a.category == category and not a.unlisted and not (category == applied and narrowedOut(a)) then
+                if a.category == category and not a.unlisted and not a.outsideList
+                    and not (category == applied and narrowedOut(a)) then
                     -- the fields of TransmogCategoryAppearanceInfo
                     -- (TransmogItemsDocumentation.lua:1190-1207)
                     result[#result + 1] = { visualID = a.id, uiOrder = a.uiOrder, minIlvl = a.minIlvl,
@@ -1577,7 +1584,7 @@ function Fake.new(opts)
             if opts.listNil or (opts.listEmpty or 0) >= c.listCalls then return 0 end
             local n = 0
             for _, a in ipairs(appearances) do
-                if a.category == category then n = n + 1 end
+                if a.category == category and not a.outsideList then n = n + 1 end
             end
             return n
         end,
@@ -1588,7 +1595,9 @@ function Fake.new(opts)
             if opts.listNil or (opts.listEmpty or 0) >= c.listCalls then return 0 end
             local n = 0
             for _, a in ipairs(appearances) do
-                if a.category == category and not (category == applied and narrowedOut(a)) then n = n + 1 end
+                if a.category == category and not a.outsideList and not (category == applied and narrowedOut(a)) then
+                    n = n + 1
+                end
             end
             return n
         end,
@@ -1617,7 +1626,7 @@ function Fake.new(opts)
             local a = byID[id]
             misuse(a and category == a.category and type(location) == "table"
                 and location.slotID == SLOT_OF_CATEGORY[category], "GetAppearanceSources arguments")
-            if not a or opts.sourcesNil then return nil end
+            if not a or opts.sourcesNil or a.sourcesNil then return nil end
             c.sourcesCalls = (c.sourcesCalls or 0) + 1
             -- AppearanceSourceInfo (AppearanceSourceDocumentation.lua:6-30):
             -- the item's name and quality only once its data is in; the
@@ -1648,12 +1657,21 @@ function Fake.new(opts)
             return collectedSources[sourceID] == true
         end,
         -- AppearanceSourceInfo (AppearanceSourceDocumentation.lua:6-30), the
-        -- fields the browser reads.
+        -- fields the browser reads: for a fixture's source as
+        -- GetAppearanceSources gives them, with categoryID and isHideVisual
+        -- (as /tcprobe why read them in game on 2026-12-02).
         GetSourceInfo = function(sourceID)
             misuse(type(sourceID) == "number", "GetSourceInfo with " .. type(sourceID))
             if opts.sourceInfoNil then return nil end
-            return { sourceID = sourceID, itemID = (opts.sourceItems or {})[sourceID] or sourceID, sourceType = 1,
-                categoryID = c.categoryOfSource[sourceID] or CATEGORIES.None }
+            local itemID = (opts.sourceItems or {})[sourceID] or sourceID
+            local of = c.appearanceOfSource[sourceID]
+            if not of then return { sourceID = sourceID, itemID = itemID, sourceType = 1, categoryID = CATEGORIES.None } end
+            local a, i = of[1], of[2]
+            local loaded = isLoaded(itemID)
+            return { sourceID = sourceID, visualID = a.id, itemID = itemID, isCollected = collectedSources[sourceID] == true,
+                sourceType = a.sourceTypes and a.sourceTypes[i] or 4, isValidSourceForPlayer = true,
+                isHideVisual = a.hide or false, categoryID = a.category,
+                name = loaded and itemDef(itemID).name or nil, quality = loaded and itemDef(itemID).quality or nil }
         end,
         -- TransmogItemsDocumentation.lua:521-536: an item's appearance and
         -- source, or nothing; by the fixture's sources (sourceItems).

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2 (2026-12-02)
+
+- Fixed: the Appearances tab now shows every look the scan finds for sale, including looks the game's Collections list leaves out (such as many low-level world drops).
+
 ## 1.1.1 (2026-11-28)
 
 - Also published on Wago Addons.

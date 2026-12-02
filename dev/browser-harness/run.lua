@@ -13225,6 +13225,394 @@ end)
 
 end)()
 
+---------------------------------------------------------------- Looks the client's list leaves out
+
+-- Measured in game on 2026-12-02 (/tcprobe why, item 3291): Ancestral
+-- Woollies (appearance 64241, source 157220), cloth legs, is in no list of
+-- its category and in neither total, though its source says legs.
+;(function()
+local WOOLLIES, WOOLLIES_ITEM = 64241, 157220
+-- Ten legs appearances (2001 to 2010, none collected, cloth "Item <id>"
+-- items) and the Woollies, outside the list; more: further fixture entries.
+local function outsideFixture(more, opts)
+    local list = Fake.appearances(10, 0, CAT.Legs, 2000)
+    list[#list + 1] = { id = WOOLLIES, uiOrder = 0, sources = { WOOLLIES_ITEM }, category = CAT.Legs,
+        outsideList = true, classes = {} }
+    for _, a in ipairs(more or {}) do list[#list + 1] = a end
+    opts = opts or {}
+    opts.appearances = list
+    return opts
+end
+-- The state on legs, Show All, with listings { [itemID] = copper } up in
+-- price order.
+local function outsideState(prices, more, opts)
+    local c = bootState(outsideFixture(more, opts))
+    TC.BrowserState.Refresh()
+    state().SelectSlot("legs")
+    state().SetFilter("all")
+    for itemID, copper in pairs(prices) do
+        c.ah.listings[#c.ah.listings + 1] = listing("Item " .. itemID, itemID, copper)
+    end
+    table.sort(c.ah.listings, function(a, b) return a.minPrice < b.minPrice end)
+    return c
+end
+local function hasTile(id)
+    for _, tile in ipairs(state().View().tiles) do
+        if tile.appearance and tile.appearance.id == id then return true end
+    end
+    return false
+end
+local function noMisuse(c)
+    equal(#c.misuse, 0, "misuse of the fake: " .. table.concat(c.misuse, "; "))
+end
+
+test("unlisted: a look the scan finds that the client's list leaves out has a tile, priced, in price order, counted; Show follows the collected rule", function()
+    local c = outsideState({ [WOOLLIES_ITEM] = 272, [20021] = 500, [20031] = 100 })
+    -- as measured: the list and the totals leave it out
+    equal(#TC.Appearances.List("legs"), 10, "the client's list")
+    -- the totals count the fixture's two hidden visuals, not the Woollies
+    equal(C_TransmogCollection.GetCategoryTotal(CAT.Legs), 12, "the category total")
+    equal(C_TransmogCollection.GetFilteredCategoryTotal(CAT.Legs), 12, "the filtered total")
+    equal(hasTile(WOOLLIES), false, "no tile before a scan")
+    sweep()
+    c.advance(10)
+    local v = state().View()
+    equal(tileIDs(v), "2003,64241,2002", "for sale, cheapest first")
+    equal(v.count, "3 appearances, 3 for sale", "the count")
+    local tile = tileOf(WOOLLIES)
+    equal(tile.strip, "price", "a price strip")
+    equal(tile.price, "2s 72c", "its price")
+    equal(tile.collected, false, "not collected")
+    equal((TC.BrowserState.SessionPrice(WOOLLIES)), 272, "the item tooltip's lowest price")
+    catalogue()
+    state().SetFilter("all")
+    equal(state().View().count, "11 appearances, 3 for sale", "All counts it")
+    -- Not collected shows it, Collected does not
+    state().SetForSaleOnly(true)
+    state().SetFilter("notCollected")
+    check(hasTile(WOOLLIES), "Not collected shows it")
+    state().SetFilter("collected")
+    equal(hasTile(WOOLLIES), false, "Collected does not")
+    -- once collected, the reverse
+    c.collectedSources[WOOLLIES_ITEM] = true
+    state().Refresh()
+    check(hasTile(WOOLLIES), "Collected shows it once collected")
+    equal(tileOf(WOOLLIES).collected, true, "its tile says collected")
+    state().SetFilter("notCollected")
+    equal(hasTile(WOOLLIES), false, "Not collected hides it once collected")
+    noMisuse(c)
+end)
+
+test("unlisted: Collections order puts the looks the list leaves out after the list, by id", function()
+    local more = { { id = 64240, uiOrder = 0, sources = { 157210 }, category = CAT.Legs, outsideList = true, classes = {} } }
+    local c = outsideState({ [WOOLLIES_ITEM] = 272, [157210] = 900, [20011] = 50 }, more)
+    sweep()
+    c.advance(10)
+    catalogue()
+    state().SetFilter("all")
+    state().SetSort("default")
+    local out = {}
+    for i, tile in ipairs(state().View().tiles) do out[i] = tile.appearance.id end
+    equal(#out, 12, "the list and both looks")
+    equal(out[11] .. "," .. out[12], "64240,64241", "the last two tiles")
+    noMisuse(c)
+end)
+
+test("unlisted: a running scan's groups give the tile as they arrive", function()
+    local c = outsideState({ [WOOLLIES_ITEM] = 272, [20021] = 500, [20031] = 100 })
+    c.ah.pageSize = 1
+    state().ScanAgain()
+    local seen = false
+    for _ = 1, 40 do
+        c.advance(0.1)
+        if state().View().status:find("^Scanning") and hasTile(WOOLLIES) then seen = true end
+    end
+    check(seen, "the tile while the scan runs")
+    check(state().View().status:find("^Scanned"), "the scan ended, got " .. state().View().status)
+    check(hasTile(WOOLLIES), "the tile after it")
+    noMisuse(c)
+end)
+
+test("unlisted: the armor type and the class filter narrow such looks by their items", function()
+    local more = { { id = 64242, uiOrder = 0, sources = { 157230 }, category = CAT.Legs, outsideList = true, classes = {} } }
+    local items = { [157230] = { name = "Leather Woollies", quality = 2, bindType = 2, subType = "Leather",
+        classID = 4, subClassID = 2 } }
+    local c = outsideState({ [WOOLLIES_ITEM] = 272, [157230] = 300 }, more, { items = items })
+    sweep()
+    c.advance(10)
+    state().SelectClass("all")
+    equal(tileIDs(state().View()), "64241,64242", "both under All classes")
+    state().SelectArmorType("Cloth")
+    equal(tileIDs(state().View()), "64241", "Cloth keeps the cloth one")
+    state().SelectArmorType("Leather")
+    equal(tileIDs(state().View()), "64242", "Leather keeps the leather one")
+    state().SelectArmorType(nil)
+    state().SelectClass(9)
+    equal(tileIDs(state().View()), "64241", "a Warlock wears no leather")
+    state().SelectClass(11)
+    equal(tileIDs(state().View()), "64241,64242", "a Druid wears both")
+    noMisuse(c)
+end)
+
+test("unlisted: on a weapon slot such a look counts under its own weapon type only", function()
+    local list = everyWeapon()
+    list[#list + 1] = { id = 64300, uiOrder = 0, sources = { 643001 }, category = CAT.Dagger, outsideList = true, classes = {} }
+    list[#list + 1] = { id = 64301, uiOrder = 0, sources = { 643011 }, category = CAT.OneHSword, outsideList = true, classes = {} }
+    local c = slotState({ appearances = list })
+    c.ah.listings = { listing("Item 643001", 643001, 100), listing("Item 643011", 643011, 200),
+        listing("Item 16021", 16021, 300) }
+    state().SetFilter("all")
+    state().SelectClass("all")
+    state().SelectSlot("mainhand")
+    c.advance(1)
+    sweep()
+    c.advance(10)
+    equal(tileIDs(state().View()), "64300,64301,1602", "all weapon types, cheapest first")
+    state().SelectWeaponType(CAT.Dagger)
+    equal(tileIDs(state().View()), "64300,1602", "Daggers: the dagger and the listed dagger")
+    state().SelectWeaponType(CAT.OneHSword)
+    equal(tileIDs(state().View()), "64301", "One-Handed Swords: the sword only")
+    state().SelectWeaponType(CAT.Staff)
+    equal(#state().View().tiles, 0, "Staves: neither")
+    -- Collections order under one weapon type: after that type's list
+    state().SelectWeaponType(CAT.Dagger)
+    catalogue()
+    state().SetFilter("all")
+    state().SetSort("default")
+    local tiles = state().View().tiles
+    equal(tiles[#tiles].appearance.id, 64300, "the dagger last among the daggers")
+    -- a Warlock's weapon types (daggers, no one-handed axes)
+    state().SelectWeaponType(nil)
+    state().SelectClass(9)
+    check(hasTile(64300), "the dagger under the Warlock's types")
+    noMisuse(c)
+end)
+
+test("unlisted: another slot's look, a hidden visual or no source info gives no tile and no error", function()
+    local more = {
+        { id = 64250, uiOrder = 0, sources = { 157250 }, category = CAT.Feet, outsideList = true, classes = {} },
+        { id = 64251, uiOrder = 0, sources = { 157260 }, category = CAT.Legs, outsideList = true, hide = true, classes = {} },
+    }
+    local c = outsideState({ [157250] = 100, [157260] = 200, [20021] = 300 }, more)
+    local ok, err = pcall(function()
+        sweep()
+        c.advance(10)
+    end)
+    check(ok, "no error: " .. tostring(err))
+    local v = state().View()
+    equal(tileIDs(v), "2002", "the listed look only")
+    equal(v.count, "1 appearance, 1 for sale", "the count")
+    noMisuse(c)
+    -- GetSourceInfo answers nothing: the Woollies get no tile either
+    c = outsideState({ [WOOLLIES_ITEM] = 272, [20021] = 300 }, nil, { sourceInfoNil = true })
+    ok, err = pcall(function()
+        sweep()
+        c.advance(10)
+    end)
+    check(ok, "no error without source info: " .. tostring(err))
+    equal(tileIDs(state().View()), "2002", "no source info: the listed look only")
+    noMisuse(c)
+end)
+
+test("unlisted: a later finished scan that no longer finds the look takes its tile away", function()
+    local c = outsideState({ [WOOLLIES_ITEM] = 272, [20021] = 300 })
+    sweep()
+    c.advance(10)
+    check(hasTile(WOOLLIES), "the tile after the first scan")
+    for i = #c.ah.listings, 1, -1 do
+        if c.ah.listings[i].itemID == WOOLLIES_ITEM then table.remove(c.ah.listings, i) end
+    end
+    state().ScanAgain()
+    c.advance(0.1)
+    check(hasTile(WOOLLIES), "kept while the new scan runs")
+    c.advance(10)
+    check(state().View().status:find("^Scanned"), "the second scan ended, got " .. state().View().status)
+    equal(hasTile(WOOLLIES), false, "no tile after the second scan")
+    catalogue()
+    state().SetFilter("all")
+    equal(state().View().count, "10 appearances, 1 for sale", "the list alone")
+    noMisuse(c)
+end)
+
+test("unlisted: with GetAppearanceSources answering nil for it, the tile's model, tooltip, Source filter, click and item list use its own sources", function()
+    local c = outsideState({ [WOOLLIES_ITEM] = 272, [20021] = 300 })
+    c.appearanceOfSource[WOOLLIES_ITEM][1].sourcesNil = true
+    sweep()
+    c.advance(10)
+    local tile = tileOf(WOOLLIES)
+    check(tile, "a tile")
+    equal(C_TransmogCollection.GetAppearanceSources(WOOLLIES, CAT.Legs, { slotID = 7, type = 0, modification = 0 }),
+        nil, "the category's sources answer nil")
+    equal(TC.Appearances.DisplaySource(tile.appearance), WOOLLIES_ITEM, "the model's source")
+    local tip = stateTip(tile.appearance)
+    check(tip:find("^Item 157220"), "the tooltip heads with its item, got\n" .. tip)
+    check(tip:find("Lowest price | 2s 72c", 1, true), "its price, got\n" .. tip)
+    -- the Source filter reads its source type (4) through GetSourceInfo
+    state().SetSource(4, false)
+    equal(hasTile(WOOLLIES), false, "its source type unticked hides it")
+    state().SetSource(4, true)
+    check(hasTile(WOOLLIES), "ticked again shows it")
+    -- a click opens its item list from the scan
+    click(tileOf(WOOLLIES))
+    local list = state().View().list
+    check(list, "the item list")
+    equal(list.state, "found", "found by the scan")
+    equal(list.rows[1].name, "Item 157220", "its item")
+    equal(list.rows[1].itemID, WOOLLIES_ITEM, "its item id")
+    -- Check again reads the auction house for its items
+    local sends = #c.ah.sends
+    state().CheckAgain()
+    c.advance(10)
+    check(#c.ah.sends > sends, "the check browsed")
+    list = state().View().list
+    equal(list.state, "found", "found by the check")
+    equal(list.rows[1].name, "Item 157220", "its item after the check")
+    equal(tileOf(WOOLLIES).price, "2s 72c", "the tile's price after the check")
+    noMisuse(c)
+end)
+
+test("unlisted: a failed rescan on a slot with a kept scan adds no look the kept scan did not find", function()
+    local c = outsideState({ [20021] = 500, [20031] = 600, [20041] = 700 })
+    state().ScanAgain()
+    c.advance(10)
+    check(state().View().status:find("^Scanned"), "the first scan ended, got " .. state().View().status)
+    table.insert(c.ah.listings, 1, listing("Item " .. WOOLLIES_ITEM, WOOLLIES_ITEM, 272))
+    c.ah.pageSize = 1
+    state().ScanAgain()
+    c.advance(0.6)
+    c.ah.fail = true
+    c.advance(10)
+    check(not state().View().status:find("^Scanned"), "the rescan failed, got " .. state().View().status)
+    -- the tiles show the kept scan, which did not find the Woollies
+    equal(hasTile(WOOLLIES), false, "no tile from the failed rescan")
+    equal(tileOf(2002).price, "5s", "a listed look keeps the kept scan's price")
+    noMisuse(c)
+end)
+
+test("unlisted: a raise for one look's source info leaves out that look only", function()
+    local more = { { id = 64242, uiOrder = 0, sources = { 157230 }, category = CAT.Legs, outsideList = true, classes = {} } }
+    local c = outsideState({ [WOOLLIES_ITEM] = 272, [157230] = 300, [20021] = 500 }, more)
+    local info = C_TransmogCollection.GetSourceInfo
+    C_TransmogCollection.GetSourceInfo = function(s) if s == 157230 then error("boom") end return info(s) end
+    local ok, err = pcall(function()
+        sweep()
+        c.advance(10)
+    end)
+    C_TransmogCollection.GetSourceInfo = info
+    check(ok, "no error: " .. tostring(err))
+    check(hasTile(WOOLLIES), "the Woollies keep their tile")
+    equal(hasTile(64242), false, "the look whose source info raised has none")
+    noMisuse(c)
+end)
+
+test("unlisted: a look whose source info answers nothing at first gets its tile once it answers", function()
+    local more = { { id = 64242, uiOrder = 0, sources = { 157230 }, category = CAT.Legs, outsideList = true, classes = {} } }
+    local c = outsideState({ [WOOLLIES_ITEM] = 272, [157230] = 300, [20021] = 500 }, more)
+    local info, late = C_TransmogCollection.GetSourceInfo, true
+    C_TransmogCollection.GetSourceInfo = function(s) if s == 157230 and late then return nil end return info(s) end
+    local ok, err = pcall(function()
+        sweep()
+        c.advance(10)
+    end)
+    check(ok, "no error: " .. tostring(err))
+    equal(hasTile(64242), false, "no tile while its source info answers nothing")
+    late = false
+    state().Refresh()
+    C_TransmogCollection.GetSourceInfo = info
+    check(hasTile(64242), "the tile once its source info answers")
+    noMisuse(c)
+end)
+
+test("unlisted: Search typed before a scan that fails finds the look the scan found, without retyping", function()
+    local items = { [WOOLLIES_ITEM] = { name = "Ancestral Woollies", quality = 2, bindType = 2, subType = "Cloth",
+        classID = 4, subClassID = 1, load = 1 } }
+    local c = outsideState({ [WOOLLIES_ITEM] = 272, [20021] = 500, [20031] = 600, [20041] = 700 }, nil, { items = items })
+    state().SetSearch("anc")
+    c.ah.pageSize = 1
+    state().ScanAgain()
+    c.advance(0.6)
+    c.ah.fail = true
+    c.advance(10)
+    check(not state().View().status:find("^Scanned"), "the scan failed, got " .. state().View().status)
+    c.advance(5)
+    check(hasTile(WOOLLIES), "Search finds the failed scan's look")
+    noMisuse(c)
+end)
+
+test("unlisted: a Refresh that changed nothing tells nobody and keeps the look's table, read once each", function()
+    local c = outsideState({ [WOOLLIES_ITEM] = 272, [20021] = 500 })
+    sweep()
+    c.advance(10)
+    local before = tileOf(WOOLLIES).appearance
+    TC.Appearances.ItemIDs(before)
+    state().Refresh()
+    local changes = c.changes
+    local TCol = C_TransmogCollection
+    local has, asked = TCol.PlayerHasTransmogItemModifiedAppearance, 0
+    TCol.PlayerHasTransmogItemModifiedAppearance = function(s)
+        if s == WOOLLIES_ITEM then asked = asked + 1 end
+        return has(s)
+    end
+    local told = state().Refresh()
+    TCol.PlayerHasTransmogItemModifiedAppearance = has
+    equal(told, false, "a Refresh that changed nothing answers false")
+    equal(c.changes, changes, "no notify")
+    equal(asked, 1, "its collected read once in the Refresh")
+    check(tileOf(WOOLLIES).appearance == before, "the same appearance table after a Refresh")
+    noMisuse(c)
+end)
+
+test("unlisted: a scan of many pages reads each look's sources once", function()
+    local more, prices, sources = {}, { [20021] = 50 }, {}
+    for i = 1, 40 do
+        local id, source = 70000 + i, 700000 + i
+        more[#more + 1] = { id = id, uiOrder = 0, sources = { source }, category = CAT.Legs, outsideList = true, classes = {} }
+        prices[source], sources[source] = 100 + i, 0
+    end
+    local c = outsideState(prices, more)
+    c.ah.pageSize = 2
+    local TCol = C_TransmogCollection
+    local info = TCol.GetSourceInfo
+    TCol.GetSourceInfo = function(s)
+        if sources[s] then sources[s] = sources[s] + 1 end
+        return info(s)
+    end
+    sweep()
+    c.advance(60)
+    TCol.GetSourceInfo = info
+    check(state().View().status:find("^Scanned"), "the scan ended, got " .. state().View().status)
+    catalogue()
+    state().SetFilter("all")
+    equal(state().View().count, "50 appearances, 41 for sale", "every look")
+    local most = 0
+    for _, n in pairs(sources) do most = math.max(most, n) end
+    -- once for its category, once for its items (kept on its table)
+    check(most <= 2, "at most two source info reads per look, got " .. most)
+    noMisuse(c)
+end)
+
+test("unlisted: a one-hand weapon the off hand lists gets an off-hand tile", function()
+    local list = everyWeapon()
+    list[#list + 1] = { id = 64300, uiOrder = 0, sources = { 643001 }, category = CAT.Dagger, outsideList = true, classes = {} }
+    local c = slotState({ appearances = list, categoryInfo = offhandFlags() })
+    c.ah.listings = { listing("Item 643001", 643001, 100), listing("Item 18021", 18021, 300) }
+    state().SetFilter("all")
+    state().SelectClass("all")
+    state().SelectSlot("offhand")
+    c.advance(1)
+    sweep()
+    c.advance(10)
+    check(hasTile(64300), "the dagger in the off hand, got " .. tileIDs(state().View()))
+    state().SelectWeaponType(CAT.Dagger)
+    check(hasTile(64300), "under Daggers")
+    state().SelectWeaponType(CAT.Shield)
+    equal(hasTile(64300), false, "not under Shields")
+    -- no noMisuse: the fake takes one-hand categories at the main hand's
+    -- location only, which the off hand's own list read already breaks
+end)
+
+end)()
+
 test("TC-15 no forbidden collection call was made in the whole run", function()
     equal(Fake.forbiddenTotal or 0, 0, "forbidden calls across every test")
 end)

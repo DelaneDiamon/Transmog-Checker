@@ -4769,3 +4769,115 @@ SlashCmdList["TCPROBE"] = function(msg)
     return base(msg)
 end
 end)()
+
+-- "/tcprobe why <item link or id>" (the Appearances tab leaves a look out):
+-- follows one item through every stage that decides whether the tab shows
+-- its appearance, and prints and keeps (db.why) each answer. Reads only:
+-- the item's appearance and source (C_TransmogCollection.GetItemInfo), the
+-- source's category, the client's list for that category as TC reads it
+-- (TC.Appearances.List with no onReady: the list as found) and its raw
+-- entry for the appearance, the category's totals, the appearance's sources
+-- and their items, and TC's own collected, class and armor type answers.
+-- Needs TransmogChecker loaded.
+;(function()
+local function say(text)
+    print("TCProbe why: " .. text)
+    db.why = db.why or {}
+    if #db.why < 400 then db.why[#db.why + 1] = text end
+end
+
+local function fields(t)
+    if type(t) ~= "table" then return tostring(t) end
+    local keys = {}
+    for key in pairs(t) do keys[#keys + 1] = tostring(key) end
+    table.sort(keys)
+    local parts = {}
+    for _, key in ipairs(keys) do
+        local value = t[key]
+        if value == nil then value = t[tonumber(key)] end
+        parts[#parts + 1] = key .. "=" .. (type(value) == "table" and "{...}" or tostring(value))
+    end
+    return table.concat(parts, " ")
+end
+
+local function why(msg)
+    local itemID = tonumber(msg:match("item:(%d+)") or msg:match("(%d+)"))
+    if not itemID then return say("give an item link (shift-click it) or an item id.") end
+    local TCol, A = C_TransmogCollection, TC and TC.Appearances
+    if not (TCol and A and TC.Slots) then return say("TransmogChecker is not loaded; done.") end
+    local _, _, classID = UnitClass("player")
+    say(("item %d; player class %s; class filter %s"):format(itemID, tostring(classID),
+        tostring(call(TCol, "GetClassFilter")[1])))
+    local instant = call(C_Item, "GetItemInfoInstant", itemID)
+    say(("instant: equipLoc %s, classID %s, subClassID %s; TC armor type %s"):format(tostring(instant[4]),
+        tostring(instant[6]), tostring(instant[7]), tostring(A.ItemArmorType(itemID))))
+    local info = call(TCol, "GetItemInfo", itemID)
+    local appearanceID, sourceID = info[1], info[2]
+    say(("GetItemInfo: appearance %s, source %s"):format(tostring(appearanceID), tostring(sourceID)))
+    if not appearanceID then return say("no appearance; done.") end
+    local source = sourceID and call(TCol, "GetSourceInfo", sourceID)[1]
+    say("own source: " .. fields(source))
+    say(("PlayerCanCollectSource %s, AccountCanCollectSource %s"):format(
+        tostring(sourceID and call(TCol, "PlayerCanCollectSource", sourceID)[1]),
+        tostring(sourceID and call(TCol, "AccountCanCollectSource", sourceID)[1])))
+    local category = type(source) == "table" and source.categoryID
+    local slot
+    for _, entry in ipairs(TC.Slots) do
+        for _, own in ipairs(entry.categories) do
+            local value = Enum and Enum.TransmogCollectionType and Enum.TransmogCollectionType[own[1]] or own[2]
+            if value == category then slot = entry end
+        end
+    end
+    if not slot then return say(("category %s is no slot's; done."):format(tostring(category))) end
+    say(("slot %s, category %s; GetCategoryTotal %s, GetFilteredCategoryTotal %s"):format(slot.key, tostring(category),
+        tostring(call(TCol, "GetCategoryTotal", category)[1]), tostring(call(TCol, "GetFilteredCategoryTotal", category)[1])))
+    local location = { slotID = slot.slotID, type = Enum.TransmogType and Enum.TransmogType.Appearance or 0,
+        modification = Enum.TransmogModification and Enum.TransmogModification.Main or 0 }
+    local raw = call(TCol, "GetCategoryAppearances", category, location)[1]
+    local entry
+    for _, e in ipairs(type(raw) == "table" and raw or {}) do
+        if e.visualID == appearanceID then entry = e end
+    end
+    say(("raw list: %s entries; entry for the appearance: %s"):format(type(raw) == "table" and #raw or tostring(raw),
+        entry and fields(entry) or "none"))
+    local list, note = A.List(slot.key)
+    local appearance
+    for _, a in ipairs(list or {}) do
+        if a.id == appearanceID then appearance = a end
+    end
+    say(("TC list: %s appearances, note %s; holds it: %s"):format(list and #list or "nil", tostring(note),
+        tostring(appearance ~= nil)))
+    appearance = appearance or { id = appearanceID, slot = slot.key, category = category, categories = {} }
+    local sources = call(TCol, "GetAllAppearanceSources", appearanceID)[1]
+    say(("GetAllAppearanceSources: %s"):format(type(sources) == "table" and #sources .. " sources" or tostring(sources)))
+    for i, id in ipairs(type(sources) == "table" and sources or {}) do
+        if i > 12 then break end
+        local s = call(TCol, "GetSourceInfo", id)[1]
+        local item = type(s) == "table" and s.itemID
+        say(("  source %s: itemID %s, categoryID %s, isCollected %s, has %s, TC armor type %s"):format(tostring(id),
+            tostring(item), tostring(type(s) == "table" and s.categoryID), tostring(type(s) == "table" and s.isCollected),
+            tostring(call(TCol, "PlayerHasTransmogItemModifiedAppearance", id)[1]),
+            tostring(item and A.ItemArmorType(item))))
+    end
+    local ids = A.ItemIDs(appearance)
+    say(("TC ItemIDs: %d (%s)"):format(#ids, table.concat(ids, ",")))
+    say(("TC IsCollected %s; UsableBy own class %s"):format(tostring(A.IsCollected(appearance)),
+        tostring(A.UsableBy(appearance, classID))))
+    for _, armor in ipairs({ "Cloth", "Leather", "Mail", "Plate" }) do
+        say(("TC HasArmorType %s: %s"):format(armor, tostring(A.HasArmorType(appearance, armor))))
+    end
+    say("done.")
+end
+
+local base = SlashCmdList["TCPROBE"]
+SlashCmdList["TCPROBE"] = function(msg)
+    local word, rest = (msg or ""):match("^%s*(%S*)%s*(.*)$")
+    if word:lower() == "why" then
+        db.why = {}
+        local ok, err = pcall(why, rest or "")
+        if not ok then say("raised: " .. tostring(err)) end
+        return
+    end
+    return base(msg)
+end
+end)()

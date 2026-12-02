@@ -92,15 +92,19 @@ end
 
 local view, listener
 -- The current slot's appearances under the class, read once per visit and
--- kept per slot in lists, and whether each is collected, read again on every
--- Refresh. No list (nil) means it could not be read yet; it is never an empty
--- slot. learnt: every class's weapon types (LearnWeaponTypes), learnt once
--- per visit on the first weapon slot, nil before; learning: that pass runs.
--- noneFound: the slots whose last list read answered no appearance or raised
--- (testpass F9); they are read again on the next Refresh. partial: the
--- slots whose list is shown but not final (TC-43: narrowed while
--- Collections is shown); read again on the next Refresh.
-local list, lists, collected, learnt, learning, noneFound, partial
+-- kept per slot in lists (list adds the looks the slot's scan found that the
+-- client's list lacks, withUnlisted), and whether each is collected, read
+-- again on every Refresh. No list (nil) means it could not be read yet; it
+-- is never an empty slot. learnt: every class's weapon types
+-- (LearnWeaponTypes), learnt once per visit on the first weapon slot, nil
+-- before; learning: that pass runs. noneFound: the slots whose last list
+-- read answered no appearance or raised (testpass F9); they are read again
+-- on the next Refresh. partial: the slots whose list is shown but not final
+-- (TC-43: narrowed while Collections is shown); read again on the next
+-- Refresh. unlisted: by slot, { known (TC.Appearances.Unlisted's), own (the
+-- client list), extra (the looks it lacks), list (the two) } as withUnlisted
+-- last made list, kept for the visit.
+local list, lists, collected, learnt, learning, noneFound, partial, unlisted
 -- The weapon slot Scan when shown left waiting for that pass, or nil.
 local waitingSlot
 -- True while a Refresh runs: changing Collections' class filter to learn
@@ -187,6 +191,7 @@ local function clearResults()
     kept, latest, checking, waitingChecks, active, known, reading, variantNames, noAnswer = {}, {}, {}, {}, nil, {}, {}, {}, {}
     scans, scan, failures, stoppedScan, sourcesOf, unsure = {}, nil, {}, nil, {}, {}
     list, lists, collected, learnt, learning, noneFound, waitingSlot, partial = nil, {}, {}, nil, false, {}, nil, {}
+    unlisted = {}
     keyState, keyOf, keyQueue, keyTicking = {}, {}, {}, false
     keyGen = keyGen + 1
 end
@@ -333,6 +338,63 @@ end
 local function priceOf(id)
     local result = forSaleResult(id)
     return result and result.rows[1] and result.rows[1].minPrice
+end
+
+-- Measured in game on 2026-12-02 (/tcprobe why, item 3291): the client's
+-- list can leave out a look the slot's scan finds for sale (Ancestral
+-- Woollies, appearance 64241, not among the 323 legs listed), which then had
+-- no tile. list is the slot's client list (lists) followed by the looks the
+-- slot's scans found that it lacks (TC.Appearances.Unlisted): the kept scan's,
+-- else the running scan's groups so far, else a failed scan's rows, the
+-- results forSaleResult reads. Checked again on every change of either: the
+-- list read (read, so every Refresh), the slot (SelectSlot, Bind), a scan's
+-- start, progress and end (startScan) and a scan stopped (stopReads); list is
+-- made again only when the client list or the looks changed (unlisted). A
+-- look new to list has its collected read (unless the caller reads every
+-- look's, skipCollected) and, while Search is in use, its items' names asked
+-- for. A raise adds no look and is kept in lastError.
+local function withUnlisted(skipCollected)
+    local slot = view.slot
+    local own = lists[slot]
+    list = own
+    if not own then return end
+    local s, failure = scans[slot], failures[slot]
+    local run = not s and scan and scan.slot == slot and scan or nil
+    local found = {}
+    for id in pairs(s and s.results or {}) do found[id] = true end
+    for id in pairs(run and run.found or {}) do found[id] = true end
+    for id in pairs(not s and failure and failure.found or {}) do found[id] = true end
+    local u = unlisted[slot] or { known = {}, extra = {} }
+    unlisted[slot] = u
+    local ok, err = pcall(function()
+        local extra, raised = {}, nil
+        if next(found) then
+            extra, raised = TC.Appearances.Unlisted(slot, own, found, weaponTypesOf(slot), u.known)
+        end
+        if raised then State.lastError = tostring(raised) end
+        local same = u.own == own and #extra == #u.extra
+        for i = 1, same and #extra or 0 do same = same and extra[i] == u.extra[i] end
+        if same then
+            list = u.list
+            return
+        end
+        local was, merged, names = {}, extra[1] and {} or own, {}
+        for _, appearance in ipairs(u.extra) do was[appearance] = true end
+        for i, appearance in ipairs(extra[1] and own or {}) do merged[i] = appearance end
+        for _, appearance in ipairs(extra) do
+            merged[#merged + 1] = appearance
+            if not was[appearance] then
+                if not skipCollected then collected[appearance.id] = TC.Appearances.IsCollected(appearance) end
+                if view.search ~= "" and not away then
+                    for _, itemID in ipairs(TC.Appearances.ItemIDs(appearance)) do names[#names + 1] = itemID end
+                end
+            end
+        end
+        u.own, u.extra, u.list = own, extra, merged
+        list = merged
+        if names[1] then TC.Appearances.LoadNames(names) end
+    end)
+    if not ok then State.lastError = tostring(err) end
 end
 
 -- The list narrowed to the weapon type or the armor type and the class
@@ -743,6 +805,9 @@ local function read()
         list, changed = result, true
         lists[slot], noneFound[slot], partial[slot] = result, nil, notFinal or nil
     end
+    local before = list
+    withUnlisted(true)
+    changed = changed or list ~= before
     for _, appearance in ipairs(list) do
         local isCollected = TC.Appearances.IsCollected(appearance)
         if collected[appearance.id] ~= isCollected then
@@ -814,6 +879,7 @@ local function stopReads(left)
     if scan and left then stoppedScan = scan.slot end
     scan = nil
     checking, waitingChecks, active = {}, {}, nil
+    withUnlisted()
 end
 
 -- Learns the appearance's items for the head of its list, when no check
@@ -883,9 +949,11 @@ local function startScan()
     local run = { slot = slot, pages = 0,
         expected = scans[slot] and scans[slot].pages or FIRST_SCAN_PAGES }
     scan, failures[slot] = run, nil
+    withUnlisted()
     local function onProgress(found, pages)
         if scan ~= run then return end
         run.pages, run.found = pages, found
+        withUnlisted()
         settle()
         notify()
     end
@@ -912,6 +980,7 @@ local function startScan()
             failures[slot] = { found = run.found }
             State.lastError = tostring(reason)
         end
+        withUnlisted()
         settle()
         clampPage()
         if result and slot == view.slot then startSearch() end
@@ -961,7 +1030,7 @@ function State.SelectSlot(slot)
         dropKeys()
         view.slot, view.weaponType, view.page, view.open = slot, nil, 1, nil
         saved.slot = slot
-        list = lists[slot]
+        withUnlisted()
         State.Refresh()
         autoScan()
         startSearch()
@@ -1160,7 +1229,10 @@ function State.Bind(t)
     view.class = t.class == "all" and ALL_CLASSES or nil
     view.armorType = t.armorType ~= "all" and t.armorType or nil
     fitArmorType()
-    if view.slot ~= t.slot then view.slot, view.weaponType, list = t.slot, nil, lists[t.slot] end
+    if view.slot ~= t.slot then
+        view.slot, view.weaponType = t.slot, nil
+        withUnlisted()
+    end
     settle()
 end
 
