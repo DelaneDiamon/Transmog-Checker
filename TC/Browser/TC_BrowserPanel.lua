@@ -345,8 +345,8 @@ end
 -- Points the model's camera at the appearance's own, zoomed by its slot's
 -- zoom; answers whether that changed anything.
 local function frame(model, appearance)
-    local TCol = C_TransmogCollection
-    local cameraID = TCol and TCol.GetAppearanceCameraID and TCol.GetAppearanceCameraID(appearance.id)
+    -- a look the client's list leaves out has camera 0: Appearances.Camera
+    local cameraID = TC.Appearances.Camera(appearance)
     cameraID = type(cameraID) == "number" and cameraID or nil
     local entry = TC.Slots[appearance.slot]
     local zoom = entry and entry.zoom or 1
@@ -471,17 +471,19 @@ local function glow(tile, atlas, sublevel, add)
 end
 
 -- The tile's markers from its state: the collected border and the check,
--- the pending mark (TC-39), the open glow, the hover glow. Without an atlas
--- its state colours the tile's line instead: open over hover over collected.
+-- the pending mark (TC-39), the open glow, the hover glow, which also marks
+-- the tile ShowLook jumped to while it is highlighted. Without an atlas its
+-- state colours the tile's line instead: open over hover over collected.
 local function drawMarkers(tile)
     local art = tile.art
+    local lit = tile.hovered == true or tile.highlight == true
     tile.check:SetShown(tile.collected == true)
     if tile.pendingMark then tile.pendingMark:SetShown(tile.pending and not tile.collected) end
     if tile.edge then setAtlas(tile.edge, tile.collected and EDGE_COLLECTED_ATLAS or EDGE_ATLAS, true) end
     if tile.openGlow then tile.openGlow:SetShown(tile.isOpen == true) end
-    if tile.hoverGlow then tile.hoverGlow:SetShown(tile.hovered == true) end
+    if tile.hoverGlow then tile.hoverGlow:SetShown(lit) end
     local line = art.edge and WELL or (tile.collected and BORDER_COLLECTED or BORDER)
-    if tile.hovered and not art.hover then line = BORDER_HOVER end
+    if lit and not art.hover then line = BORDER_HOVER end
     if tile.isOpen and not art.open then line = BORDER_OPEN end
     tile.border:SetColorTexture(unpack(line))
 end
@@ -578,6 +580,7 @@ end
 local function drawTile(tile, shown)
     tile.appearance = shown.appearance
     tile.collected, tile.isOpen, tile.pending = shown.collected == true, shown.open == true, shown.pending == true
+    tile.highlight = shown.highlight == true
     drawMarkers(tile)
     tile.strip:SetShown(shown.strip ~= nil)
     tile.stripLine:SetShown(shown.strip ~= nil)
@@ -751,6 +754,11 @@ local function newFlyout(panel, level, overTile)
         row:EnableMouse(true)
         row:SetScript("OnEnter", function() row.highlight:Show() end)
         row:SetScript("OnLeave", function() row.highlight:Hide() end)
+        -- Shift links the row's item in chat, Ctrl previews it (State.ClickRow);
+        -- a plain click does nothing
+        row:SetScript("OnMouseUp", function(_, button)
+            if button == "LeftButton" then State.ClickRow(offset + i) end
+        end)
         row:EnableMouseWheel(true)
         row:SetScript("OnMouseWheel", function(_, delta) scroll(delta) end)
         row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -1702,6 +1710,52 @@ local function buildBrowser(panel)
     return draw
 end
 
+-- The tab's panel once the library made it, for the Shift-click below.
+local tabPanel
+
+-- Whether the default handling put a Shift-clicked link somewhere:
+-- ChatFrameUtil.InsertLink (Blizzard_ChatFrameBase/Mainline/
+-- ChatFrameUtilOverrides.lua:14-78) gives it to the macro text, the
+-- professions search box or the communities chat box when one has the
+-- focus, else to the active chat edit box. A read that raises counts as
+-- taken.
+local function linkTaken()
+    if ChatFrameUtil and ChatFrameUtil.GetActiveWindow and ChatFrameUtil.GetActiveWindow() then return true end
+    local ok, taken = pcall(function()
+        local professions = ProfessionsFrame and ProfessionsFrame.CraftingPage.RecipeList.SearchBox
+        return (MacroFrameText and MacroFrameText:HasFocus()) or (professions and professions:HasFocus())
+            or (CommunitiesFrame and CommunitiesFrame.ChatEditBox:HasFocus())
+    end)
+    return not ok or taken == true
+end
+
+-- A Shift-click on an item link while the tab is shown jumps to the item's
+-- look (State.ShowLook). Bags and other item buttons call
+-- HandleModifiedItemClick (Blizzard_UIPanels_Game/Mainline/
+-- ContainerFrame.lua:1802); a chat link's handler tries ChatFrameUtil.
+-- InsertLink and, when nothing took it, SetItemRef calls
+-- HandleModifiedItemClick (Blizzard_UIPanels_Game/Shared/
+-- ItemRefHandlersShared.lua:154-163, Mainline/ItemRef.lua:17-19). Its
+-- CHATLINK branch (Blizzard_ItemButton/Mainline/ItemButtonTemplate.lua:
+-- 372-387) calls InsertLink, whose auction house branch fills Blizzard's
+-- search bar only on its own buy pages (Blizzard_AuctionHouseFrame.lua:
+-- 878-886); the library clears the display mode while this tab is shown,
+-- so the default does nothing then. A post-hook (hooksecurefunc) replaces
+-- nothing of Blizzard's. Nothing happens when the default put the link in
+-- a chat or edit box (linkTaken), and nothing raises from here. Quiet: an
+-- item with no look (a Shift-click also splits a bag stack) says nothing.
+if hooksecurefunc and HandleModifiedItemClick then
+    hooksecurefunc("HandleModifiedItemClick", function(link)
+        pcall(function()
+            if not (tabPanel and tabPanel:IsShown()) or type(link) ~= "string" or not link:find("|Hitem:", 1, true) then
+                return
+            end
+            if not (IsModifiedClick and IsModifiedClick("CHATLINK")) or linkTaken() then return end
+            State.ShowLook(link, true)
+        end)
+    end)
+end
+
 -- Blizzard_AuctionHouseUI loads on demand, so AuctionHouseFrame exists only
 -- once the auction house window has been opened. The library asserts that it
 -- does and errors on a repeated id, hence one attempt, made when both the
@@ -1721,6 +1775,18 @@ opener:SetScript("OnEvent", function(self)
     panel:SetPoint("TOPLEFT", AuctionHouseFrame, "TOPLEFT", 5, -42)
     panel:SetPoint("BOTTOMRIGHT", AuctionHouseFrame, "BOTTOMRIGHT", -4, 27)
     lib:CreateTab(TAB_ID, panel, L.TAB_APPEARANCES, L.WINDOW_TITLE)
+    -- ShowLook selects the tab through the library, as a click on it does,
+    -- while the auction house is open; before() picks the look's slot first,
+    -- so the tab opens on it (OnShow below)
+    tabPanel = panel
+    State.SetTabOpener(function(before)
+        if not AuctionHouseFrame:IsShown() then return false end
+        if not panel:IsShown() then
+            if before then before() end
+            lib:SetSelected(TAB_ID)
+        end
+        return panel:IsShown()
+    end)
 
     -- The browser is built, and the collection read, only once the player
     -- selects the tab; the library shows the panel then. Collected is read

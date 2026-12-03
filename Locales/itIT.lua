@@ -9,6 +9,7 @@ TC.Locales.itIT = { name = "Italiano", strings = {
     SLASH_HELP_HELP = "/tc help elenca questi comandi.",
     SLASH_HELP_DEBUG = "/tc debug attiva o disattiva i messaggi di debug.",
     SLASH_HELP_OPENS = "/tc apre le impostazioni.",
+    SLASH_HELP_LOOK = "/tc look <link o ID dell'oggetto> mostra l'aspetto dell'oggetto nella scheda Aspetti della casa d'aste aperta.",
     DEBUG_ON = "Modalità debug attivata",
     DEBUG_OFF = "Modalità debug disattivata",
     SLASH_ALTS_ALWAYS = "Altri oggetti con questo aspetto: sempre",
@@ -209,7 +210,15 @@ TC.Locales.itIT = { name = "Italiano", strings = {
     EMPTY_NOTHING_FOR_SALE = "Nessun aspetto dello slot %s mostrato qui è al momento nella casa d'aste.",
     SHOW_ALL_APPEARANCES = "Mostra tutti gli aspetti",
     EMPTY_NO_SEARCH = "Nessun aspetto dello slot %s ha un oggetto con un nome simile a \"%s\".",
+    EMPTY_HIDDEN_SEARCH = { one = "%d aspetto dello slot %s con un nome simile a \"%s\" è nascosto dai tuoi filtri.", other = "%d aspetti dello slot %s con un nome simile a \"%s\" sono nascosti dai tuoi filtri." },
     CLEAR_SEARCH = "Cancella ricerca",
+
+    -- jump to an item's look (State.ShowLook)
+    LOOK_NEED_AH = "Apri la casa d'aste per mostrare l'aspetto di un oggetto.",
+    LOOK_NO_APPEARANCE = "Questo oggetto non ha un aspetto.",
+    LOOK_NO_SLOT = "Nessuno slot di questa scheda elenca l'aspetto di questo oggetto.",
+    LOOK_NOT_SCANNED = "Questo aspetto non è nell'elenco dello slot %s. Una scansione dello slot lo trova se è in vendita.",
+    LOOK_NOT_FOUND = "Questo aspetto non è nell'elenco dello slot %s, e l'ultima scansione dello slot non l'ha trovato in vendita.",
 
     -- the buy dialog
     BUY_FINDING = "Ricerca dell'asta più economica",

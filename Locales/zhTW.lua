@@ -8,6 +8,7 @@ TC.Locales.zhTW = { name = "繁體中文", plural = function() return "other" en
     SLASH_HELP_HELP = "/tc help 列出這些指令。",
     SLASH_HELP_DEBUG = "/tc debug 開啟或關閉除錯訊息。",
     SLASH_HELP_OPENS = "/tc 開啟設定。",
+    SLASH_HELP_LOOK = "/tc look <物品連結或ID>：在已開啟的拍賣場「外觀」分頁中顯示該物品的外觀。",
     DEBUG_ON = "除錯模式已開啟",
     DEBUG_OFF = "除錯模式已關閉",
     SLASH_ALTS_ALWAYS = "相同外觀的其他物品：總是",
@@ -208,7 +209,15 @@ TC.Locales.zhTW = { name = "繁體中文", plural = function() return "other" en
     EMPTY_NOTHING_FOR_SALE = "此處顯示的部位「%s」外觀目前都不在拍賣場上。",
     SHOW_ALL_APPEARANCES = "顯示所有外觀",
     EMPTY_NO_SEARCH = "部位「%s」沒有外觀擁有名稱類似「%s」的物品。",
+    EMPTY_HIDDEN_SEARCH = { other = "%d 個部位「%s」的外觀有名稱類似「%s」的物品，但被篩選條件隱藏。" },
     CLEAR_SEARCH = "清除搜尋",
+
+    -- jump to an item's look (State.ShowLook)
+    LOOK_NEED_AH = "開啟拍賣場以顯示物品的外觀。",
+    LOOK_NO_APPEARANCE = "此物品沒有外觀。",
+    LOOK_NO_SLOT = "此分頁沒有列出此物品外觀的部位。",
+    LOOK_NOT_SCANNED = "此外觀不在部位「%s」的清單中。如果它正在販售，掃描該部位即可找到。",
+    LOOK_NOT_FOUND = "此外觀不在部位「%s」的清單中，該部位上次掃描也未發現它正在販售。",
 
     -- the buy dialog
     BUY_FINDING = "正在尋找最便宜的拍賣",

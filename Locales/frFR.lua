@@ -10,6 +10,7 @@ TC.Locales.frFR = { name = "Français", strings = {
     SLASH_HELP_HELP = "/tc help affiche la liste de ces commandes.",
     SLASH_HELP_DEBUG = "/tc debug active ou désactive les messages de débogage.",
     SLASH_HELP_OPENS = "/tc ouvre les paramètres.",
+    SLASH_HELP_LOOK = "/tc look <lien ou ID d'objet> affiche l'apparence de l'objet dans l'onglet Apparences de l'hôtel des ventes ouvert.",
     DEBUG_ON = "Mode débogage activé",
     DEBUG_OFF = "Mode débogage désactivé",
     SLASH_ALTS_ALWAYS = "Autres objets de même apparence : toujours",
@@ -210,7 +211,15 @@ TC.Locales.frFR = { name = "Français", strings = {
     EMPTY_NOTHING_FOR_SALE = "Aucune apparence de l'emplacement %s affichée ici n'est actuellement à l'hôtel des ventes.",
     SHOW_ALL_APPEARANCES = "Afficher toutes les apparences",
     EMPTY_NO_SEARCH = "Aucune apparence de l'emplacement %s n'a d'objet dont le nom ressemble à « %s ».",
+    EMPTY_HIDDEN_SEARCH = { one = "%d apparence de l'emplacement %s au nom ressemblant à « %s » est masquée par vos filtres.", other = "%d apparences de l'emplacement %s au nom ressemblant à « %s » sont masquées par vos filtres." },
     CLEAR_SEARCH = "Effacer la recherche",
+
+    -- jump to an item's look (State.ShowLook)
+    LOOK_NEED_AH = "Ouvrez l'hôtel des ventes pour afficher l'apparence d'un objet.",
+    LOOK_NO_APPEARANCE = "Cet objet n'a pas d'apparence.",
+    LOOK_NO_SLOT = "Aucun emplacement de cet onglet ne liste l'apparence de cet objet.",
+    LOOK_NOT_SCANNED = "Cette apparence n'est pas dans la liste de l'emplacement %s. Une analyse de l'emplacement la trouve si elle est en vente.",
+    LOOK_NOT_FOUND = "Cette apparence n'est pas dans la liste de l'emplacement %s, et la dernière analyse de l'emplacement ne l'a pas trouvée en vente.",
 
     -- the buy dialog
     BUY_FINDING = "Recherche de l'enchère la moins chère",

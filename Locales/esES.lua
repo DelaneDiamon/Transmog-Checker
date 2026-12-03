@@ -11,6 +11,7 @@ end, strings = {
     SLASH_HELP_HELP = "/tc help muestra estos comandos.",
     SLASH_HELP_DEBUG = "/tc debug activa o desactiva la depuración.",
     SLASH_HELP_OPENS = "/tc abre la configuración.",
+    SLASH_HELP_LOOK = "/tc look <enlace o ID de objeto> muestra la apariencia del objeto en la pestaña Apariencias de la casa de subastas abierta.",
     DEBUG_ON = "Modo de depuración activado",
     DEBUG_OFF = "Modo de depuración desactivado",
     SLASH_ALTS_ALWAYS = "Objetos con esta apariencia: siempre",
@@ -211,7 +212,15 @@ end, strings = {
     EMPTY_NOTHING_FOR_SALE = "Ninguna apariencia de la ranura %s mostrada aquí está ahora en la casa de subastas.",
     SHOW_ALL_APPEARANCES = "Mostrar todas las apariencias",
     EMPTY_NO_SEARCH = "Ninguna apariencia de la ranura %s tiene un objeto cuyo nombre coincida con \"%s\".",
+    EMPTY_HIDDEN_SEARCH = { one = "%d apariencia de la ranura %s con un nombre parecido a \"%s\" está oculta por tus filtros.", other = "%d apariencias de la ranura %s con un nombre parecido a \"%s\" están ocultas por tus filtros." },
     CLEAR_SEARCH = "Borrar búsqueda",
+
+    -- jump to an item's look (State.ShowLook)
+    LOOK_NEED_AH = "Abre la casa de subastas para mostrar la apariencia de un objeto.",
+    LOOK_NO_APPEARANCE = "Este objeto no tiene apariencia.",
+    LOOK_NO_SLOT = "Ninguna ranura de esta pestaña muestra la apariencia de este objeto.",
+    LOOK_NOT_SCANNED = "Esta apariencia no está en la lista de la ranura %s. Un escaneo de la ranura la encuentra si está en venta.",
+    LOOK_NOT_FOUND = "Esta apariencia no está en la lista de la ranura %s, y el último escaneo de la ranura no la encontró en venta.",
 
     -- the buy dialog
     BUY_FINDING = "Buscando la subasta más barata",

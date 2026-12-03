@@ -9,6 +9,7 @@ TC.Locales.deDE = { name = "Deutsch", strings = {
     SLASH_HELP_HELP = "/tc help listet diese Befehle auf.",
     SLASH_HELP_DEBUG = "/tc debug schaltet die Debug-Ausgabe ein oder aus.",
     SLASH_HELP_OPENS = "/tc öffnet die Einstellungen.",
+    SLASH_HELP_LOOK = "/tc look <Gegenstandslink oder ID> zeigt die Vorlage des Gegenstands im Reiter „Vorlagen“ des offenen Auktionshauses.",
     DEBUG_ON = "Debugmodus aktiviert",
     DEBUG_OFF = "Debugmodus deaktiviert",
     SLASH_ALTS_ALWAYS = "Andere Gegenstände mit dieser Vorlage: immer",
@@ -209,7 +210,15 @@ TC.Locales.deDE = { name = "Deutsch", strings = {
     EMPTY_NOTHING_FOR_SALE = "Keine hier gezeigte %s-Vorlage ist derzeit im Auktionshaus.",
     SHOW_ALL_APPEARANCES = "Alle Vorlagen zeigen",
     EMPTY_NO_SEARCH = "Keine %s-Vorlage hat einen Gegenstand mit einem Namen wie „%s“.",
+    EMPTY_HIDDEN_SEARCH = { one = "%d %s-Vorlage mit einem Namen wie „%s“ wird von deinen Filtern ausgeblendet.", other = "%d %s-Vorlagen mit Namen wie „%s“ werden von deinen Filtern ausgeblendet." },
     CLEAR_SEARCH = "Suche löschen",
+
+    -- jump to an item's look (State.ShowLook)
+    LOOK_NEED_AH = "Öffne das Auktionshaus, um die Vorlage eines Gegenstands zu zeigen.",
+    LOOK_NO_APPEARANCE = "Dieser Gegenstand hat keine Vorlage.",
+    LOOK_NO_SLOT = "Kein Platz dieses Reiters listet die Vorlage dieses Gegenstands.",
+    LOOK_NOT_SCANNED = "Diese Vorlage fehlt in der %s-Liste. Ein Scan des Platzes findet sie, wenn sie im Angebot ist.",
+    LOOK_NOT_FOUND = "Diese Vorlage fehlt in der %s-Liste, und der letzte Scan des Platzes fand sie nicht im Angebot.",
 
     -- the buy dialog
     BUY_FINDING = "Günstigste Auktion wird gesucht",

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.4 (2026-12-02)
+
+- New: Shift-click an item in a look's item list on the Appearances tab to link it in chat; Ctrl-click previews it in the dressing room.
+- New: jump to an item's look on the Appearances tab: Shift-click its link while the tab is open, or type /tc look with the link. Filters that hide the look are loosened, and its tile is highlighted.
+- Fixed: when a search finds looks that the Show, class, type or source filters hide, the Appearances tab says so instead of saying nothing matches.
+- Fixed: looks the game's Collections list leaves out no longer show a tiny, zoomed-out model on the Appearances tab.
+
 ## 1.1.3 (2026-12-02)
 
 - Fixed: a look's tooltip on the Appearances tab names the cheapest item for sale, instead of another item with the same look that may not be sold at all.

@@ -4033,7 +4033,7 @@ local function probeStatic()
     probeModel()
     local transmog = db.namespaces.C_TransmogCollection
     local auction = db.namespaces.C_AuctionHouse
-    print(("TCProbe: C_TransmogCollection %s functions, C_AuctionHouse %s functions. Nothing runs by itself: /tcprobe ah records the auction house while its window is open, /tcprobe tiles <slot> [cam|full] shows a page of model tiles, /tcprobe tab adds a test tab to the open auction window, /tcprobe model shows the model frames, /tcprobe collect records what the collection calls say about some 270 items, anywhere, without the auction house, /tcprobe find looks six appearances up by item name while the auction window is open (at most 10 browses and 6 searches), /tcprobe slot <slot> prints what the client and the addon answer for a slot, /tcprobe source <item> prints an item's source, /tcprobe sources <slot> counts the source types of a slot's appearances."):format(
+    print(("TCProbe: C_TransmogCollection %s functions, C_AuctionHouse %s functions. Nothing runs by itself: /tcprobe ah records the auction house while its window is open, /tcprobe find looks six appearances up by item name while the auction window is open (at most 10 browses and 6 searches), /tcprobe tiles <slot> [cam|full] shows a page of model tiles, /tcprobe model shows the model frames, /tcprobe art opens or closes the atlas candidates, /tcprobe collect records what the collection calls say about some 270 items, /tcprobe classes [slot] and /tcprobe names [slot] read another class's appearances and time a slot's item names, /tcprobe weapons reads each class's weapon types, /tcprobe slot <slot> prints what the client and the addon answer for a slot, /tcprobe source <item> prints an item's source, /tcprobe sources <slot> counts the source types of a slot's appearances, /tcprobe why <item> follows an item through the Appearances tab's stages, /tcprobe tab [appearanceID | item link | item <id>] records the Appearances tab's answers and the look's tile model, /tcprobe tab page [retry] records the model of every tile on the page shown (retry tries each piece and camera on again), /tcprobe buywatch [stop | mark <text>] records a purchase, /tcprobe nameline probes the next item tooltip's name line, /tcprobe compartment reads the minimap's addon list."):format(
         transmog and #transmog or "missing", auction and #auction or "missing"))
 end
 
@@ -5135,5 +5135,533 @@ SlashCmdList["TCPROBE"] = function(msg)
         return
     end
     return base(msg)
+end
+end)()
+
+-- The tile models of the Appearances tab (some tiles show a nearly empty or
+-- dark model): "/tcprobe tab <look>" also records the look's tile, and
+-- "/tcprobe tab page [retry]" every tile of the page shown, into
+-- db.tabModel. For a tile: what View answers for it (a placeholder is the
+-- undressed figure on purpose), the look's entry in the client's category
+-- list (canDisplayOnPlayer, isHideVisual), the source DisplaySource picks
+-- and whether the category gave it or the GetAllAppearanceSources fallback
+-- did, each source with GetSourceInfo, GetAppearanceInfoBySource
+-- (canDisplayOnPlayer), GetAppearanceSourceInfo, PlayerCanCollectSource and
+-- the item's name and cache state, the look's camera and whether
+-- GetUICameraInfo knows it, and the tile's model as it stands: its object
+-- type, what it wears in the slot (GetItemTransmogInfo), IsGeoReady, the
+-- model file, skin, choices and hide flag, light, camera, alpha and the
+-- addon's own fields on it (tcAppearance, tcSlot, tcRetry, tcCamera,
+-- tcZoom), and TryOn's answer (Enum.ItemTryOnReason) for the piece on the
+-- probe's own hidden model, set up as a tile's. Blizzard's wardrobe set up per slot
+-- (TransmogUtil.GetWardrobeModelSetupData) and the player's form, race and
+-- helm and cloak state go in once, with the count of the model and camera
+-- events since login. The tiles are found under AuctionHouseFrame by their
+-- fields (model, index, button, art); the panel has no global. Reads only,
+-- except "retry": it tries each armor tile's piece on the tile again,
+-- keeping TryOn's answer, and runs the tile's own camera handler (OnSizeChanged),
+-- then reads the models again a second later; that changes what the tiles
+-- show until the page is drawn again. Every client call is feature-tested
+-- and goes through pcall. Needs TransmogChecker loaded.
+;(function()
+local LINES, PAGE_SOURCES, LOOK_SOURCES = 300, 12, 40
+
+local function say(text)
+    print("TCProbe model: " .. text)
+    local t = db.tabModel
+    if t and #t.lines < LINES then t.lines[#t.lines + 1] = text end
+end
+
+-- A copy the saved table can hold: scalars, and tables one level down (a
+-- vector's x, y, z, a setup's slots); functions and frames are left out.
+local function plain(value, depth)
+    if type(value) ~= "table" then
+        return (type(value) == "function" or type(value) == "userdata") and type(value) or value
+    end
+    if type(rawget(value, 0)) == "userdata" then return "frame" end
+    local out = {}
+    for key, v in pairs(value) do
+        local kind = type(v)
+        if kind == "string" or kind == "number" or kind == "boolean" then
+            out[tostring(key)] = v
+        elseif kind == "table" and (depth or 0) < 1 and type(rawget(v, 0)) ~= "userdata" then
+            out[tostring(key)] = plain(v, (depth or 0) + 1)
+        end
+    end
+    return out
+end
+
+-- A call's answer from call(): its first result when that is a table, its
+-- results when they are values, or why there are none.
+local function answer(r)
+    if r.missing then return "missing" end
+    if r.error then return "raised: " .. r.error end
+    if type(r[1]) == "table" then return plain(r[1]) end
+    local out, any = {}, false
+    for i = 1, 12 do
+        if r[i] ~= nil then out[i], any = plain(r[i]), true end
+    end
+    return any and out or "nil"
+end
+
+-- obj:name(...) through pcall, its results kept as answer keeps them.
+local function ask(obj, name, ...)
+    local fn = type(obj) == "table" and obj[name]
+    if type(fn) ~= "function" then return "missing" end
+    local r = { pcall(fn, obj, ...) }
+    if not r[1] then return "raised: " .. tostring(r[2]) end
+    table.remove(r, 1)
+    local out, any = {}, false
+    for i = 1, 12 do
+        if r[i] ~= nil then out[i], any = plain(r[i]), true end
+    end
+    return any and out or "nil"
+end
+
+-- The first value of an answer list, or nil.
+local function one(a)
+    return type(a) == "table" and a[1] or nil
+end
+
+local function location(slotID)
+    return { slotID = slotID, type = Enum and Enum.TransmogType and Enum.TransmogType.Appearance or 0,
+        modification = Enum and Enum.TransmogModification and Enum.TransmogModification.Main or 0 }
+end
+
+local function categoryOf(appearance)
+    local entry = TC.Slots[appearance.slot]
+    local category = appearance.category
+    if category == nil and entry and entry.categories and entry.categories[1] then
+        local own = entry.categories[1]
+        category = Enum and Enum.TransmogCollectionType and Enum.TransmogCollectionType[own[1]] or own[2]
+    end
+    return category, entry
+end
+
+-- The events that move a wardrobe model or its camera
+-- (Blizzard_Wardrobe.lua:143-155), counted since the probe loaded.
+local events = {}
+local watch = CreateFrame("Frame")
+for _, event in ipairs({ "TRANSMOG_COLLECTION_CAMERA_UPDATE", "UNIT_MODEL_CHANGED", "UNIT_FORM_CHANGED",
+        "UI_SCALE_CHANGED", "DISPLAY_SIZE_CHANGED", "PLAYER_ENTERING_WORLD" }) do
+    if not pcall(watch.RegisterEvent, watch, event) then events[event] = "not registered" end
+end
+watch:SetScript("OnEvent", function(_, event, unit)
+    if (event == "UNIT_MODEL_CHANGED" or event == "UNIT_FORM_CHANGED") and unit ~= "player" then return end
+    local e = type(events[event]) == "table" and events[event] or { count = 0 }
+    e.count, e.last = e.count + 1, GetTime and GetTime() or nil
+    events[event] = e
+end)
+
+-- The client's category list entry of each look, read once per category
+-- and run (GetCategoryAppearances follows Collections' filters).
+local lists = {}
+local function listEntry(appearance)
+    local category, entry = categoryOf(appearance)
+    if category == nil or not entry then return nil, "no category" end
+    if not lists[category] then
+        local r = call(C_TransmogCollection, "GetCategoryAppearances", category, location(entry.slotID))
+        local map = { count = 0 }
+        for _, info in ipairs(type(r[1]) == "table" and r[1] or {}) do
+            if info.visualID then map[info.visualID], map.count = info, map.count + 1 end
+        end
+        map.note = r.missing and "missing" or r.error and ("raised: " .. r.error) or nil
+        lists[category] = map
+    end
+    local map = lists[category]
+    return map[appearance.id], map.note or ("%d in the list"):format(map.count)
+end
+
+-- One source as every call the hypotheses need answers it.
+local function readSource(sourceID)
+    local TCol = C_TransmogCollection
+    local s = { sourceID = sourceID }
+    s.info = answer(call(TCol, "GetSourceInfo", sourceID))
+    s.bySource = answer(call(TCol, "GetAppearanceInfoBySource", sourceID))
+    s.appearanceSourceInfo = answer(call(TCol, "GetAppearanceSourceInfo", sourceID))
+    s.canCollect = answer(call(TCol, "PlayerCanCollectSource", sourceID))
+    local itemID = type(s.info) == "table" and s.info.itemID or nil
+    if itemID then
+        s.itemName = one(answer(call(C_Item, "GetItemNameByID", itemID)))
+        s.cached = one(answer(call(C_Item, "IsItemDataCachedByID", itemID)))
+        s.instant = answer(call(C_Item, "GetItemInfoInstant", itemID))
+    end
+    return s
+end
+
+local function sourceLine(s, label)
+    local info = type(s.info) == "table" and s.info or {}
+    local by = type(s.bySource) == "table" and s.bySource or {}
+    return ("%s %s: item %s %q, quality %s, isHideVisual %s, categoryID %s, sourceType %s, collected %s; canDisplayOnPlayer %s; AppearanceSourceInfo %s; PlayerCanCollectSource %s; item name %s, cached %s"):format(
+        label, tostring(s.sourceID), tostring(info.itemID), tostring(info.name), tostring(info.quality),
+        tostring(info.isHideVisual), tostring(info.categoryID), tostring(info.sourceType), tostring(info.isCollected),
+        tostring(by.canDisplayOnPlayer), type(s.appearanceSourceInfo) == "table" and "answers" or tostring(s.appearanceSourceInfo),
+        type(s.canCollect) == "table" and ("%s/%s"):format(tostring(s.canCollect[1]), tostring(s.canCollect[2]))
+            or tostring(s.canCollect), tostring(s.itemName), tostring(s.cached))
+end
+
+-- The look: its list entry, the source the tile is dressed with, its camera
+-- and every source (up to limit).
+local function readLook(appearance, limit)
+    local TCol, A = C_TransmogCollection, TC.Appearances
+    local id = appearance.id
+    local category, entry = categoryOf(appearance)
+    local rec = { id = id, slot = appearance.slot, category = category }
+    local info, note = listEntry(appearance)
+    rec.listEntry, rec.listNote = info and plain(info) or "not in the client's list", note
+    rec.hiddenVisual = answer(call(TCol, "IsAppearanceHiddenVisual", id))
+    local got = { pcall(A.DisplaySource, appearance) }
+    if got[1] then
+        rec.display = got[2]
+    else
+        rec.display = "raised: " .. tostring(got[2])
+    end
+    local cat = entry and call(TCol, "GetAppearanceSources", id, category, location(entry.slotID)) or { missing = true }
+    local catList = type(cat[1]) == "table" and cat[1] or {}
+    rec.categorySources = type(cat[1]) == "table" and #catList or answer(cat)
+    -- DisplaySource falls back to GetAllAppearanceSources' first when the
+    -- category gives none (TC_Appearances.lua:1060-1067)
+    rec.fallback = catList[1] == nil
+    local inCategory = {}
+    for _, s in ipairs(catList) do inCategory[s.sourceID] = true end
+    local display = type(rec.display) == "number" and rec.display or nil
+    if display then rec.displaySource = readSource(display) end
+    rec.cameraID = one(answer(call(TCol, "GetAppearanceCameraID", id)))
+    rec.cameraBySource = display and one(answer(call(TCol, "GetAppearanceCameraIDBySource", display))) or nil
+    rec.cameraInfo = type(rec.cameraID) == "number" and answer(call(_G, "GetUICameraInfo", rec.cameraID)) or "no camera"
+    local all = call(TCol, "GetAllAppearanceSources", id)
+    local allList = type(all[1]) == "table" and all[1] or {}
+    rec.allSources = type(all[1]) == "table" and #allList or answer(all)
+    rec.sources = {}
+    for i, sourceID in ipairs(allList) do
+        if i > limit then break end
+        local s = readSource(sourceID)
+        s.inCategory = inCategory[sourceID] == true
+        rec.sources[i] = s
+    end
+    return rec
+end
+
+local MODEL_GETTERS = { "GetObjectType", "IsShown", "IsVisible", "GetAlpha", "GetEffectiveAlpha", "GetModelAlpha",
+    "GetDesaturation", "GetModelFileID", "IsGeoReady", "GetUseTransmogSkin", "GetUseTransmogChoices",
+    "GetObeyHideInTransmogFlag", "GetAutoDress", "GetSheathed", "GetLight", "HasCustomCamera",
+    "GetCameraPosition", "GetCameraTarget", "GetCameraDistance", "GetCameraFacing", "GetCameraRoll",
+    "GetPosition", "GetFacing", "GetPitch", "GetRoll", "GetModelScale", "GetPaused", "GetViewInsets",
+    "IsUsingModelCenterToTransform", "GetWidth", "GetHeight", "GetFrameLevel" }
+
+-- A tile's model frame as it stands.
+local function readModel(model, slotID)
+    if type(model) ~= "table" then return "none" end
+    local rec = {}
+    for _, name in ipairs(MODEL_GETTERS) do rec[name] = ask(model, name) end
+    if slotID then
+        rec.slotID = slotID
+        rec.IsSlotAllowed = ask(model, "IsSlotAllowed", slotID)
+        rec.IsSlotVisible = ask(model, "IsSlotVisible", slotID)
+        rec.GetItemTransmogInfo = ask(model, "GetItemTransmogInfo", slotID)
+    end
+    local ok, script = pcall(model.GetScript, model, "OnModelLoaded")
+    rec.onModelLoaded = ok and type(script) == "function"
+    rec.tcAppearance, rec.tcSlot, rec.tcRetry = plain(model.tcAppearance), plain(model.tcSlot), plain(model.tcRetry)
+    rec.tcCamera, rec.tcZoom = plain(model.tcCamera), plain(model.tcZoom)
+    return rec
+end
+
+-- The piece the model wears in the slot: ItemTransmogInfo's appearanceID
+-- (a source ID), or nil.
+local function worn(m)
+    local info = type(m) == "table" and one(m.GetItemTransmogInfo)
+    return type(info) == "table" and info.appearanceID or nil
+end
+
+local function xyz(a)
+    if type(a) ~= "table" then return tostring(a) end
+    local function f(v) return type(v) == "number" and ("%.2f"):format(v) or tostring(v) end
+    return f(a[1]) .. "," .. f(a[2]) .. "," .. f(a[3])
+end
+
+local function modelLine(m)
+    if type(m) ~= "table" then return tostring(m) end
+    local light = type(m.GetLight) == "table" and m.GetLight or {}
+    local values = type(light[2]) == "table" and light[2] or {}
+    return ("%s visible %s alpha %s file %s wears %s geo %s skin %s choices %s obey %s slotVisible %s light %s amb %s dif %s customCam %s camPos %s target %s tc %s/%s/%s cam %s zoom %s"):format(
+        tostring(one(m.GetObjectType)), tostring(one(m.IsVisible)), tostring(one(m.GetEffectiveAlpha)),
+        tostring(one(m.GetModelFileID)), tostring(worn(m)), tostring(one(m.IsGeoReady)),
+        tostring(one(m.GetUseTransmogSkin)), tostring(one(m.GetUseTransmogChoices)),
+        tostring(one(m.GetObeyHideInTransmogFlag)), tostring(one(m.IsSlotVisible)), tostring(light[1]),
+        tostring(values.ambientIntensity), tostring(values.diffuseIntensity), tostring(one(m.HasCustomCamera)),
+        xyz(m.GetCameraPosition), xyz(m.GetCameraTarget), tostring(m.tcAppearance), tostring(m.tcSlot),
+        tostring(m.tcRetry), tostring(m.tcCamera), tostring(m.tcZoom))
+end
+
+-- A TryOn answer by its Enum.ItemTryOnReason name
+-- (UIModelInfoSharedDocumentation.lua:6-17: Success, WrongRace,
+-- NotEquippable, DataPending); the addon drops it (TC_BrowserPanel.lua:390).
+local function reason(a)
+    local value = one(a)
+    if type(value) ~= "number" then return tostring(type(a) == "table" and value or a) end
+    for name, v in pairs(Enum and Enum.ItemTryOnReason or {}) do
+        if v == value then return name end
+    end
+    return tostring(value)
+end
+
+-- The probe's own hidden model, set up as the tile's armor model
+-- (TC_BrowserPanel.lua:300-310), so a piece can be tried on without
+-- touching a tile: Undress, TryOn (its answer) and what it then wears.
+local tester
+local function testTryOn(sourceID, slotID)
+    if not tester then
+        local ok, model = pcall(CreateFrame, "DressUpModel", nil, UIParent)
+        if not ok then return { error = tostring(model) } end
+        tester = model
+        tester:SetSize(78, 82)
+        tester:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -200, 200)
+        for _, setup in ipairs({ { "SetAutoDress", false }, { "SetUseTransmogSkin", true },
+                { "SetUseTransmogChoices", true }, { "SetObeyHideInTransmogFlag", true },
+                { "SetUnit", "player", false }, { "SetKeepModelOnHide", true } }) do
+            ask(tester, setup[1], setup[2], setup[3])
+        end
+        tester:Hide()
+    end
+    ask(tester, "Undress")
+    local result = ask(tester, "TryOn", sourceID)
+    return { result = reason(result), raw = result, wears = worn({ GetItemTransmogInfo = ask(tester, "GetItemTransmogInfo", slotID) }),
+        geo = one(ask(tester, "IsGeoReady")), file = one(ask(tester, "GetModelFileID")) }
+end
+
+-- The tiles under AuctionHouseFrame, by their index (newTile's fields,
+-- TC_BrowserPanel.lua:489-555).
+local function findTiles()
+    local tiles, seen, count = {}, {}, 0
+    local function walk(frame, depth)
+        if depth > 6 or seen[frame] or count > 5000 then return end
+        seen[frame], count = true, count + 1
+        if type(frame.model) == "table" and type(frame.index) == "number" and frame.button and frame.art then
+            tiles[frame.index] = frame
+            return
+        end
+        local ok, children = pcall(function() return { frame:GetChildren() } end)
+        for _, child in ipairs(ok and children or {}) do walk(child, depth + 1) end
+    end
+    if type(AuctionHouseFrame) == "table" then walk(AuctionHouseFrame, 0) end
+    return tiles
+end
+
+-- The player and the slot's setup, once per run.
+local function context(slotKey)
+    local entry = slotKey and TC.Slots[slotKey]
+    local slotID = entry and entry.slotID
+    local slotName = slotKey and (slotKey:upper() .. "SLOT")
+    local c = {
+        build = answer(call(_G, "GetBuildInfo")),
+        race = answer(call(_G, "UnitRace", "player")),
+        sex = one(answer(call(_G, "UnitSex", "player"))),
+        modelReady = one(answer(call(_G, "IsUnitModelReadyForUI", "player"))),
+        shapeshiftForm = one(answer(call(_G, "GetShapeshiftFormID"))),
+        alternateForm = answer(call(C_PlayerInfo, "GetAlternateFormInfo")),
+        nativeForm = one(answer(call(PlayerUtil, "ShouldUseNativeFormInModelScene"))),
+        showingHelm = one(answer(call(_G, "ShowingHelm"))),
+        showingCloak = one(answer(call(_G, "ShowingCloak"))),
+        slot = slotKey, slotID = slotID,
+        hasVisibleInvSlot = slotID and one(answer(call(C_PlayerInfo, "HasVisibleInvSlot", slotID))) or nil,
+        blizzardSetup = slotName and answer(call(TransmogUtil, "GetWardrobeModelSetupData", slotName)) or nil,
+        blizzardSkin = slotName and one(answer(call(TransmogUtil, "GetUseTransmogSkin", slotName))) or nil,
+        events = plain(events),
+    }
+    local setup = type(c.blizzardSetup) == "table" and c.blizzardSetup or {}
+    say(("player %s sex %s; model ready %s; form %s; native form %s; helm %s cloak %s; slot %s (%s) visible %s; Blizzard's setup: skin %s choices %s obey %s (%s)"):format(
+        tostring(one(c.race)), tostring(c.sex), tostring(c.modelReady), tostring(c.shapeshiftForm),
+        tostring(c.nativeForm), tostring(c.showingHelm), tostring(c.showingCloak), tostring(slotKey),
+        tostring(slotID), tostring(c.hasVisibleInvSlot), tostring(c.blizzardSkin), tostring(setup.useTransmogChoices),
+        tostring(setup.obeyHideInTransmogFlag), type(c.blizzardSetup) == "table" and "TransmogUtil" or tostring(c.blizzardSetup)))
+    local parts = {}
+    for event, e in pairs(events) do
+        parts[#parts + 1] = event .. "=" .. (type(e) == "table" and e.count or tostring(e))
+    end
+    table.sort(parts)
+    say("events since load: " .. (parts[1] and table.concat(parts, " ") or "none"))
+    return c
+end
+
+-- One tile: View's answer for it, its look and its models.
+local function readTile(tile, shown, limit, detail)
+    local rec = { index = tile.index, visible = one(ask(tile, "IsVisible")) }
+    shown = type(shown) == "table" and shown or {}
+    rec.view = { placeholder = shown.placeholder, strip = shown.strip, collected = shown.collected,
+        weapon = shown.weapon, appearance = type(shown.appearance) == "table" and shown.appearance.id or nil,
+        cameraAppearance = type(shown.cameraAppearance) == "table" and shown.cameraAppearance.id or nil }
+    local look = type(tile.appearance) == "table" and tile.appearance or nil
+    rec.tileAppearance = look and look.id
+    local entry = look and TC.Slots[look.slot]
+        or type(shown.cameraAppearance) == "table" and TC.Slots[shown.cameraAppearance.slot] or nil
+    local slotID = entry and not entry.weapon and entry.slotID or nil
+    rec.model = readModel(tile.model, slotID)
+    if tile.weaponModel then rec.weaponModel = readModel(tile.weaponModel, nil) end
+    if not look then
+        say(("tile %d: %s, visible %s; model %s"):format(tile.index, shown.placeholder and "placeholder" or "no look",
+            tostring(rec.visible), modelLine(rec.model)))
+        return rec
+    end
+    rec.look = readLook(look, limit)
+    local L = rec.look
+    local d = L.displaySource or {}
+    local info = type(d.info) == "table" and d.info or {}
+    local by = type(d.bySource) == "table" and d.bySource or {}
+    local list = type(L.listEntry) == "table" and L.listEntry or {}
+    local named = 0
+    for _, s in ipairs(L.sources) do
+        if (type(s.info) == "table" and s.info.name) or s.itemName then named = named + 1 end
+    end
+    local m = entry and entry.weapon and rec.weaponModel or rec.model
+    if slotID and type(L.display) == "number" then rec.testTryOn = testTryOn(L.display, slotID) end
+    local test = rec.testTryOn
+    say(("tile %d: look %d (%s)%s; in list %s canDisplayOnPlayer %s hide %s; shows %s%s item %s %q q%s hide %s canDisplay %s canCollect %s; wears %s%s; test TryOn %s (wears %s); sources %s (%s of %d read named), category %s; camera %s info %s"):format(
+        tile.index, look.id, tostring(look.slot), rec.view.appearance ~= look.id and (" (View says %s)"):format(tostring(rec.view.appearance)) or "",
+        tostring(type(L.listEntry) == "table"), tostring(list.canDisplayOnPlayer), tostring(list.isHideVisual),
+        tostring(L.display), L.fallback and " (fallback)" or "", tostring(info.itemID), tostring(info.name or d.itemName),
+        tostring(info.quality), tostring(info.isHideVisual), tostring(by.canDisplayOnPlayer),
+        type(d.canCollect) == "table" and ("%s/%s"):format(tostring(d.canCollect[1]), tostring(d.canCollect[2])) or tostring(d.canCollect),
+        entry and entry.weapon and "(weapon)" or tostring(worn(m)),
+        (not (entry and entry.weapon) and worn(m) ~= L.display) and " MISMATCH" or "",
+        test and tostring(test.result or test.error) or "-", test and tostring(test.wears) or "-",
+        tostring(L.allSources), tostring(named), #L.sources, tostring(L.categorySources), tostring(L.cameraID),
+        type(L.cameraInfo) == "table" and "known" or tostring(L.cameraInfo)))
+    say(("tile %d model: %s"):format(tile.index, modelLine(m)))
+    if detail then
+        for i, s in ipairs(L.sources) do
+            say(sourceLine(s, ("  source %d%s"):format(i, s.inCategory and "" or " (not in category)")))
+        end
+    end
+    return rec
+end
+
+-- The selected slot and the tiles of View.
+local function view()
+    local r = call(TC.BrowserState, "View")
+    local v = type(r[1]) == "table" and r[1] or nil
+    local slotKey
+    for _, s in ipairs(v and type(v.slots) == "table" and v.slots or {}) do
+        if s.selected then slotKey = s.key end
+    end
+    return v, slotKey, r
+end
+
+local function ready()
+    if not (TC and TC.Appearances and TC.Slots and TC.BrowserState and C_TransmogCollection) then
+        say("TransmogChecker is not loaded; done.")
+        return false
+    end
+    return true
+end
+
+local function page(retry)
+    if not ready() then return end
+    lists = {}
+    local v, slotKey, r = view()
+    if not v then return say(("View: %s; done."):format(tostring(r.error or "missing"))) end
+    local t = db.tabModel
+    t.context = context(slotKey)
+    t.page = v.page
+    local tiles = findTiles()
+    local found = 0
+    for _ in pairs(tiles) do found = found + 1 end
+    say(("page %s of slot %s; View has %d tiles; %d tile frames found under AuctionHouseFrame"):format(
+        tostring(v.page), tostring(slotKey), type(v.tiles) == "table" and #v.tiles or 0, found))
+    if found == 0 then return say("open the auction house's Appearances tab first; done.") end
+    t.tiles = {}
+    for i = 1, 24 do
+        local tile = tiles[i]
+        if tile then t.tiles[i] = readTile(tile, type(v.tiles) == "table" and v.tiles[i] or nil, PAGE_SOURCES, false) end
+    end
+    if not retry then return say("done.") end
+    -- try each armor tile's piece on again (its TryOn answer is kept; the
+    -- same piece again changes nothing on a tile that wears it), and run the
+    -- tile's own camera handler (applyCamera), then read again
+    for i, rec in pairs(t.tiles) do
+        local tile = tiles[i]
+        local look = rec.look
+        local entry = look and TC.Slots[look.slot]
+        local display = look and type(look.display) == "number" and look.display or nil
+        if display and entry and not entry.weapon then
+            rec.retriedTryOn = reason(ask(tile.model, "TryOn", display))
+        end
+        for _, model in pairs({ tile.model, tile.weaponModel }) do
+            local ok, handler = false, nil
+            if type(model) == "table" then ok, handler = pcall(model.GetScript, model, "OnSizeChanged") end
+            if ok and type(handler) == "function" then pcall(handler, model) end
+        end
+    end
+    say("retry: pieces tried on and cameras applied again; reading again in 1 second.")
+    local function again()
+        for i, rec in pairs(t.tiles) do
+            local tile = tiles[i]
+            local slotID = type(rec.model) == "table" and rec.model.slotID or nil
+            rec.afterRetry = readModel(tile.model, slotID)
+            if tile.weaponModel then rec.afterRetryWeapon = readModel(tile.weaponModel, nil) end
+            local entry = rec.look and TC.Slots[rec.look.slot]
+            local m = entry and entry.weapon and rec.afterRetryWeapon or rec.afterRetry
+            say(("tile %d after retry%s: %s"):format(i, rec.retriedTryOn and (" (TryOn " .. rec.retriedTryOn .. ")") or "",
+                modelLine(m)))
+        end
+        say("done.")
+    end
+    if C_Timer and C_Timer.After then C_Timer.After(1, function()
+        local ok, err = pcall(again)
+        if not ok then say("raised: " .. tostring(err)) end
+    end) else again() end
+end
+
+-- The look "/tcprobe tab" was given (the same words: an item link or
+-- "item <id>" names an item, a bare number an appearance, 64956 by default).
+local function look(msg)
+    if not ready() then return end
+    lists = {}
+    local itemID = tonumber(msg:match("item:(%d+)") or msg:lower():match("^%s*item%s+(%d+)"))
+    local id = not itemID and tonumber(msg:match("(%d+)")) or nil
+    if itemID then
+        id = one(answer(call(C_TransmogCollection, "GetItemInfo", itemID)))
+        if type(id) ~= "number" then return say("no appearance for the item; done.") end
+    end
+    id = id or 64956
+    local v, slotKey = view()
+    local t = db.tabModel
+    t.context = context(slotKey)
+    local tiles = findTiles()
+    for i = 1, 24 do
+        local tile = tiles[i]
+        if tile and type(tile.appearance) == "table" and tile.appearance.id == id then
+            t.tile = readTile(tile, v and type(v.tiles) == "table" and v.tiles[i] or nil, LOOK_SOURCES, true)
+            return say("done.")
+        end
+    end
+    say(("appearance %d is on no tile of the page shown; its sources without a model:"):format(id))
+    t.look = readLook({ id = id, slot = slotKey }, LOOK_SOURCES)
+    local L = t.look
+    say(("display %s%s; category sources %s; camera %s info %s"):format(tostring(L.display),
+        L.fallback and " (fallback)" or "", tostring(L.categorySources), tostring(L.cameraID),
+        type(L.cameraInfo) == "table" and "known" or tostring(L.cameraInfo)))
+    if L.displaySource then say(sourceLine(L.displaySource, "  shows")) end
+    for i, s in ipairs(L.sources) do
+        say(sourceLine(s, ("  source %d%s"):format(i, s.inCategory and "" or " (not in category)")))
+    end
+    say("done.")
+end
+
+local base = SlashCmdList["TCPROBE"]
+SlashCmdList["TCPROBE"] = function(msg)
+    local word, rest = (msg or ""):match("^%s*(%S*)%s*(.*)$")
+    if word:lower() ~= "tab" then return base(msg) end
+    local sub, option = (rest or ""):lower():match("^(%S*)%s*(%S*)")
+    if sub == "page" then
+        db.tabModel = { mode = "page", at = time and time() or nil, lines = {} }
+        local ok, err = pcall(page, option == "retry")
+        if not ok then say("raised: " .. tostring(err)) end
+        return
+    end
+    base(msg)
+    db.tabModel = { mode = "look", at = time and time() or nil, lines = {} }
+    local ok, err = pcall(look, rest or "")
+    if not ok then say("raised: " .. tostring(err)) end
 end
 end)()

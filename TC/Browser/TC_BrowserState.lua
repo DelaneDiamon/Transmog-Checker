@@ -17,6 +17,9 @@ local TILE_COPPER_BELOW = 100 * 10000
 -- Spec Assumption A10: the progress bar expects the page count of the slot's
 -- last scan, or 5 for a first scan, and stays below 95 percent until the end.
 local FIRST_SCAN_PAGES, MAX_PROGRESS = 5, 0.95
+-- ShowLook's line saying why a look has no tile, and the glow on the tile
+-- it jumped to, each shown that many seconds.
+local NOTICE_SECONDS, HIGHLIGHT_SECONDS = 8, 3
 
 -- The Show filter's values, kept in the saved table and compared in the
 -- rules, each with its name's locale key.
@@ -103,8 +106,9 @@ local view, listener
 -- (TC-43: narrowed while Collections is shown); read again on the next
 -- Refresh. unlisted: by slot, { known (TC.Appearances.Unlisted's), own (the
 -- client list), extra (the looks it lacks), list (the two) } as withUnlisted
--- last made list, kept for the visit.
-local list, lists, collected, learnt, learning, noneFound, partial, unlisted
+-- last made list, kept for the visit. waits: the slots whose last list read
+-- waits (TC.Appearances.List answered nil), so their noneFound is not final.
+local list, lists, collected, learnt, learning, noneFound, partial, unlisted, waits
 -- The weapon slot Scan when shown left waiting for that pass, or nil.
 local waitingSlot
 -- True while a Refresh runs: changing Collections' class filter to learn
@@ -179,7 +183,9 @@ local function startView()
     -- search: the Search box's text; filter: Show; forSaleOnly, sort: as
     -- saved; sourcesOff: the Source filter's unticked entries (a source
     -- type, or OTHER_SOURCE), none at the start; armorType: as saved, nil
-    -- for All armor types
+    -- for All armor types; notice ({ text, at }) and flash ({ id, at }):
+    -- ShowLook's line and highlighted tile, follow: the id of the look it
+    -- jumped to, kept on the page shown (settle); none at the start
     local start = savedValues(saved)
     return { slot = start.slot, filter = start.show, forSaleOnly = start.forSaleOnly, sort = start.sort,
         class = start.class == "all" and ALL_CLASSES or nil, sourcesOff = {}, page = 1, search = "",
@@ -191,7 +197,7 @@ local function clearResults()
     kept, latest, checking, waitingChecks, active, known, reading, variantNames, noAnswer = {}, {}, {}, {}, nil, {}, {}, {}, {}
     scans, scan, failures, stoppedScan, sourcesOf, unsure = {}, nil, {}, nil, {}, {}
     list, lists, collected, learnt, learning, noneFound, waitingSlot, partial = nil, {}, {}, nil, false, {}, nil, {}
-    unlisted = {}
+    unlisted, waits = {}, {}
     keyState, keyOf, keyQueue, keyTicking = {}, {}, {}, false
     keyGen = keyGen + 1
 end
@@ -594,13 +600,20 @@ local function pageHolding(id)
 end
 
 -- The flyout closes when its tile is no longer on the page shown: a flyout
--- points at its tile (layout B). Answers whether it closed.
+-- points at its tile (layout B). After a jump (view.follow) the page first
+-- moves to the one holding the jumped-to look, when a new sort order (scan
+-- progress, a scan's end, names) moved it. Answers whether either changed.
 local function settle()
+    local moved = false
+    if view.follow then
+        local page = pageHolding(view.follow)
+        if page and page ~= view.page then view.page, moved = page, true end
+    end
     if view.open and pageHolding(view.open.id) ~= view.page then
         view.open = nil
         return true
     end
-    return false
+    return moved
 end
 
 local function clampPage()
@@ -702,6 +715,17 @@ end
 
 -- Scan when shown (below); declared here for the weapon type pass.
 local autoScan
+-- ShowLook's jump that waits for the slot's list (below); Refresh ends it.
+-- jump: { id, slot, category } of the look, nil when none waits.
+local finishJump, jump
+-- True while ShowLook or its waiting jump changes the view: those changes
+-- are the jump's own. Any other change of slot, search, filter, sort or
+-- page is the player's: it drops the waiting jump and ends the keeping of
+-- the jumped-to look on the page shown (view.follow, settle).
+local jumping = false
+local function playerChange()
+    if not jumping then jump, view.follow = nil, nil end
+end
 
 -- Starts learning every class's weapon types; a pass that ends on a later
 -- frame refreshes, and Scan when shown may then scan the weapon slot that
@@ -794,7 +818,8 @@ local function read()
     if not list or partial[slot] then
         local ok, result, note, notFinal = pcall(TC.Appearances.List, slot, nil, weaponTypesOf(slot), listReady)
         if ok and note then State.lastError = note end
-        if ok and result == nil then return changed end
+        waits[slot] = ok and result == nil or nil
+        if waits[slot] then return changed end
         if not ok or type(result) ~= "table" or not result[1] then
             changed = changed or not noneFound[slot]
             noneFound[slot], partial[slot] = true, nil
@@ -842,6 +867,7 @@ function State.Refresh()
         if not ok then changed = true end
     end
     changed = settle() or changed
+    if finishJump() ~= nil then changed = true end
     if clampPage() or changed then
         notify()
         return true
@@ -913,7 +939,7 @@ function State.Reset()
     TC.Appearances.StopWeaponTypes()
     TC.Appearances.StopLists()
     visit = visit + 1
-    view = start
+    view, jump = start, nil
     fitArmorType()
     clearResults()
     TC.Appearances.ResetLoads()
@@ -927,7 +953,7 @@ function State.Leave()
     -- leaving the tab closes the buy dialog and buys nothing
     if TC.Buy then TC.Buy.Close() end
     -- nothing is asked while the tab is not shown (TC-32)
-    away, entered = true, false
+    away, entered, jump = true, false, nil
     dropKeys()
     TC.Appearances.StopLoads()
     -- a weapon type pass puts the class filter back at once and runs again
@@ -1027,10 +1053,11 @@ end
 -- The slot is kept between sessions (slice C).
 function State.SelectSlot(slot)
     if slot == view.slot or not TC.Slots[slot] or dialogOpen() then return end
+    playerChange()
     batch(function()
         TC.Appearances.StopLoads()
         dropKeys()
-        view.slot, view.weaponType, view.page, view.open = slot, nil, 1, nil
+        view.slot, view.weaponType, view.page, view.open, view.notice = slot, nil, 1, nil, nil
         saved.slot = slot
         withUnlisted()
         State.Refresh()
@@ -1045,6 +1072,7 @@ end
 -- page 1.
 function State.SelectWeaponType(category)
     if not TC.Slots[view.slot].weapon or category == view.weaponType then return end
+    playerChange()
     view.weaponType, view.page = category, 1
     settle()
     notify()
@@ -1061,6 +1089,7 @@ function State.SelectArmorType(value)
         for _, armor in ipairs(armorTypesOf(chosenClass())) do offered = offered or armor.value == value end
         if not offered then return end
     end
+    playerChange()
     view.armorType, saved.armorType, view.page = value, value or DEFAULTS.armorType, 1
     settle()
     notify()
@@ -1084,6 +1113,7 @@ end
 function State.SelectClass(value)
     local was = view.class == ALL_CLASSES and ALL_CLASSES or chosenClass()
     if value == nil or value == was then return end
+    playerChange()
     view.class, view.page = value, 1
     saved.class = value == ALL_CLASSES and "all" or "own"
     fitWeaponType()
@@ -1100,6 +1130,7 @@ end
 function State.SetSearch(text)
     text = text or ""
     if text == view.search then return end
+    playerChange()
     view.search, view.page = text, 1
     startSearch()
     settle()
@@ -1163,6 +1194,7 @@ end
 -- A choice of the funnel changed: page 1, the flyout closes when its tile
 -- left the page; nothing is read from the auction house.
 local function narrowed()
+    playerChange()
     view.page = 1
     settle()
     notify()
@@ -1384,6 +1416,7 @@ end
 local function turn(step)
     local page = view.page + step
     if page < 1 or page > pageCount(#shown()) then return false end
+    playerChange()
     view.page, view.open = page, nil
     return true
 end
@@ -1611,6 +1644,9 @@ local function statusLine(answer)
     else
         answer.status, answer.statusHint = L.NOT_SCANNED, true
     end
+    -- ShowLook's notice takes the sub-line's place while it lasts
+    local notice = view.notice
+    if notice and now() - notice.at < NOTICE_SECONDS then answer.status, answer.statusHint = notice.text, false end
 end
 
 -- The slot row: the 14 slots in their groups, the chosen one marked.
@@ -1754,6 +1790,209 @@ function State.BuyRow(index)
     if not view.open or dialogOpen() or readsRunning() or not TC.Buy then return end
     local row = itemList().rows[index]
     if row and row.buy and row.buy.enabled then TC.Buy.Start(row.buy.variant) end
+end
+
+-- A modified click on the row at that index of the open item list, taken as
+-- Blizzard's item buttons take it: HandleModifiedItemClick (Blizzard_
+-- ItemButton/Mainline/ItemButtonTemplate.lua:372) puts the link in chat on
+-- Shift and previews it on Ctrl. The link is the item's: browse rows carry
+-- none (itemKey, minPrice, totalQuantity, appearanceLink). Answers true
+-- when the click was taken; without a modifier, a handler or a link, false.
+-- While the handler runs, ShowLook does nothing: the row's item is the open
+-- tile's own look, so its Shift-click only links it.
+local rowClick = false
+function State.ClickRow(index)
+    if not view.open or not (IsModifiedClick and HandleModifiedItemClick and IsModifiedClick()) then return false end
+    local row = itemList().rows[index]
+    if not row then return false end
+    local link
+    if row.itemID and C_Item and C_Item.GetItemInfo then link = select(2, C_Item.GetItemInfo(row.itemID)) end
+    if link == nil then return false end
+    rowClick = true
+    local ok, taken = pcall(HandleModifiedItemClick, link)
+    rowClick = false
+    if not ok then error(taken, 0) end
+    return taken == true
+end
+
+-- Jump to an item's look. The panel hands over how to show the tab:
+-- opener(before) selects it while the auction house is open, calling
+-- before() (when given) just before it shows the tab, and answers whether
+-- it is shown.
+local opener
+function State.SetTabOpener(fn)
+    opener = fn
+end
+
+-- Redraws once the notice or the highlight given that mark has ended.
+local function redrawAfter(seconds, mark)
+    if not (C_Timer and C_Timer.After) then return end
+    local mine = visit
+    C_Timer.After(seconds, function()
+        if mine == visit and (view.notice == mark or view.flash == mark) then notify() end
+    end)
+end
+
+-- The tab says in one line why the look has no tile; answers false.
+local function tell(text)
+    view.notice, view.flash = { text = text, at = now() }, nil
+    redrawAfter(NOTICE_SECONDS, view.notice)
+    notify()
+    return false
+end
+
+local function holds(appearances, look)
+    for _, appearance in ipairs(appearances) do
+        if appearance == look then return true end
+    end
+    return false
+end
+
+-- Loosens only the filters that hide the look, each through the setter the
+-- player's own click uses (the kept ones are saved as that click saves
+-- them), tested with the list's own rules: typed for the class and the armor
+-- or weapon type, shown up to each stage for Show, Source and For sale only.
+-- A class that cannot use the look (an armor slot: UsableBy; a weapon slot:
+-- none of its weapon types is the class's) becomes All classes; an armor
+-- type none of the look's items has becomes All armor types; a weapon type
+-- the look is not listed under becomes the item's own (category), else the
+-- look's first the class has; Show becomes All; Source ticks the look's own
+-- source types again and leaves the others; For sale only goes off. What
+-- still hides it after (data the rules did not foresee) goes back to all.
+local function loosen(look, category)
+    local weapon = TC.Slots[view.slot].weapon
+    if not holds(typed(), look) then
+        local class = chosenClass()
+        if weapon then
+            local function offered()
+                local kinds = {}
+                for _, kind in ipairs(weaponTypesOf(view.slot, chosenClass()) or {}) do
+                    if look.categories[kind.category] then kinds[#kinds + 1] = kind.category end
+                end
+                return kinds
+            end
+            if class ~= nil and not offered()[1] then State.SelectClass(ALL_CLASSES) end
+            if view.weaponType ~= nil and not look.categories[view.weaponType] then
+                local kinds = offered()
+                local pick = kinds[1]
+                for _, kind in ipairs(kinds) do if kind == category then pick = kind end end
+                State.SelectWeaponType(pick)
+            end
+        else
+            if armorTypeOn(view.slot) and not TC.Appearances.HasArmorType(look, view.armorType) then
+                State.SelectArmorType(nil)
+            end
+            if class ~= nil and not TC.Appearances.UsableBy(look, class) then State.SelectClass(ALL_CLASSES) end
+        end
+        if not holds(typed(), look) then
+            State.SelectClass(ALL_CLASSES)
+            State.SelectArmorType(nil)
+            if weapon then State.SelectWeaponType(nil) end
+        end
+    end
+    if not holds(shown("show"), look) then State.SetFilter("all") end
+    if not holds(shown("source"), look) then
+        for key in pairs(sourceKeys(look)) do State.SetSource(key, true) end
+    end
+    if not holds(shown("sale"), look) then State.SetForSaleOnly(false) end
+    if not holds(shown(), look) then
+        State.SetFilter("all")
+        State.SetForSaleOnly(false)
+        view.sourcesOff = {}
+    end
+end
+
+-- Ends the waiting jump once its slot's list is read: the tile, or the
+-- line saying why there is none. Answers true for the tile, false for the
+-- line, nil while it waits or when no jump waits. A jump whose slot the
+-- player left is dropped. Only a final, current read says the look is not
+-- listed: it waits while a read waits, also after one that found nothing
+-- (waits), and while a list not final (partial) lacks the look. The tile's
+-- page is kept on screen after (view.follow) until the player's next change.
+function finishJump()
+    local j = jump
+    if not j then return nil end
+    local slot = view.slot
+    if j.slot ~= slot then
+        jump = nil
+        return nil
+    end
+    if not list and (waits[slot] or not noneFound[slot]) then return nil end
+    local look
+    for _, appearance in ipairs(list or {}) do
+        if appearance.id == j.id then look = appearance end
+    end
+    if not look and partial[slot] then return nil end
+    jump = nil
+    if not look then
+        -- neither in the client's list nor among the looks the slot's scan
+        -- found (withUnlisted); with no kept scan, a scan may find it
+        local slotName = L[TC.Slots[view.slot].nameKey]
+        return tell((scans[view.slot] and L.LOOK_NOT_FOUND or L.LOOK_NOT_SCANNED):format(slotName))
+    end
+    local was = jumping
+    jumping = true
+    local ok, err = pcall(batch, function()
+        view.notice = nil
+        State.SetSearch("")
+        loosen(look, j.category)
+        view.page, view.open, view.follow = pageHolding(look.id) or 1, nil, look.id
+        view.flash = { id = look.id, at = now() }
+        redrawAfter(HIGHLIGHT_SECONDS, view.flash)
+        notify()
+    end)
+    jumping = was
+    if not ok then error(err, 0) end
+    return true
+end
+
+-- The one entry point of jump-to-look, which every trigger calls: shows the
+-- look of item (a link or an item id) on the Appearances tab, selecting
+-- the tab while the auction house is open. Its look and slot come from the
+-- tooltip's rule (TC.Appearances.OfItem: C_TransmogCollection.GetItemInfo,
+-- then GetSourceInfo's categoryID). The slot is selected and, once its list
+-- is read (now, or on a later Refresh), the search cleared, the filters
+-- that hide the look loosened (loosen), its page shown and its tile
+-- highlighted. A look with no tile changes no filter, search or page (its
+-- slot stays selected): the
+-- tab says why. A newer call drops the jump that waits. The tab opened
+-- for the jump opens on the look's slot, so Scan when shown browses no
+-- other. quiet (a Shift-click): an item with no look or whose look no slot
+-- lists changes nothing and says nothing. Answers true for the tile (or
+-- while it waits for the list), false when the tab says why not, nil when
+-- the tab cannot be shown (the auction house is closed). Never raises; a
+-- raise is kept in lastError and answers false.
+function State.ShowLook(item, quiet)
+    if rowClick or item == nil then return false end
+    local was = jumping
+    jumping = true
+    local ok, answer = pcall(function()
+        local of = TC.Appearances.OfItem(item)
+        local slot = of and of.appearance.slot
+        if quiet and not slot then return false end
+        jump, view.follow = nil, nil
+        if not entered then
+            local before = slot and function() State.SelectSlot(slot) end
+            if not (opener ~= nil and opener(before) and entered) then return nil end
+        end
+        if not of then return tell(L.LOOK_NO_APPEARANCE) end
+        if not slot then return tell(L.LOOK_NO_SLOT) end
+        if dialogOpen() then TC.Buy.Close() end
+        local result
+        batch(function()
+            State.SelectSlot(slot)
+            jump = { id = of.appearance.id, slot = slot, category = of.appearance.category }
+            result = finishJump()
+            notify()
+        end)
+        return result ~= false
+    end)
+    jumping = was
+    if not ok then
+        State.lastError = tostring(answer)
+        return false
+    end
+    return answer
 end
 
 -- The tile tooltip (visual pass, board 7), built as Collections builds its
@@ -2157,6 +2396,9 @@ function State.View()
             open = view.open ~= nil and view.open.id == appearance.id,
             -- bought or in the bags, not collected (TC-39); never with collected
             pending = (pending[appearance.id] and not collected[appearance.id]) and true or nil,
+            -- the tile ShowLook jumped to, for a few seconds
+            highlight = (view.flash and view.flash.id == appearance.id
+                and now() - view.flash.at < HIGHLIGHT_SECONDS) or nil,
         }
         local result = forSaleResult(appearance.id)
         if result and result.rows[1] then
@@ -2232,8 +2474,16 @@ function State.View()
         answer.empty = { title = L.EMPTY_NOTHING_FOR_SALE_TITLE, text = L.EMPTY_NOTHING_FOR_SALE:format(slotName),
             button = L.SHOW_ALL_APPEARANCES, action = showUnpriced }
     else
-        -- only the search leaves nothing (spec 2.9)
-        answer.empty = { title = L.NO_MATCHES, text = L.EMPTY_NO_SEARCH:format(slotName, view.search),
+        -- The search leaves nothing of what the other filters keep (spec 2.9).
+        -- Looks of the slot the search itself matches now, that those
+        -- filters hide, are named; none: nothing in the slot has the name.
+        local text, hidden = view.search:lower(), 0
+        for _, appearance in ipairs(list) do
+            if matches(appearance, text) then hidden = hidden + 1 end
+        end
+        answer.empty = { title = L.NO_MATCHES, text = hidden > 0
+            and TC.Plural("EMPTY_HIDDEN_SEARCH", hidden):format(hidden, slotName, view.search)
+            or L.EMPTY_NO_SEARCH:format(slotName, view.search),
             button = L.CLEAR_SEARCH, action = clearSearch }
     end
     -- an empty state and tiles are never drawn together

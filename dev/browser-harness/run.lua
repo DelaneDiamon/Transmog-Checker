@@ -3984,6 +3984,61 @@ test("armor type: the choice applies before Show, For sale only, Search and the 
     equal(TC.BrowserState.View().count, "1 appearance, 1 for sale", "the count")
 end)
 
+-- the empty list of a search names the filters that hide what it finds
+local function emptyText()
+    local e = TC.BrowserState.View().empty
+    return e and e.text
+end
+local HIDDEN_PLATE = "1 Head appearance named like \"cloth hood\" is hidden by your filters."
+
+test("search empty state: a look hidden by Show is named as hidden, not as missing", function()
+    local c = classState()
+    c.collectedSources[1011] = true
+    TC.BrowserState.Refresh()
+    TC.BrowserState.SetFilter("notCollected")
+    TC.BrowserState.SetSearch("cloth hood")
+    c.advance(1)
+    equal(shownIDs(), "", "Show hides the collected look")
+    equal(emptyText(), HIDDEN_PLATE, "the message")
+    TC.BrowserState.SetSearch("hood")
+    equal(emptyText(), "1 Head appearance named like \"hood\" is hidden by your filters.", "the message follows the search")
+end)
+
+test("search empty state: under Show All the same look is a tile and no message is given", function()
+    local c = classState()
+    c.collectedSources[1011] = true
+    TC.BrowserState.Refresh()
+    TC.BrowserState.SetFilter("all")
+    TC.BrowserState.SetSearch("cloth hood")
+    c.advance(1)
+    equal(shownIDs(), "101", "the tile")
+    equal(emptyText(), nil, "no empty state")
+end)
+
+test("search empty state: a search nothing in the slot matches keeps its message", function()
+    local c = classState()
+    c.collectedSources[1011] = true
+    TC.BrowserState.Refresh()
+    TC.BrowserState.SetFilter("notCollected")
+    TC.BrowserState.SetSearch("owl")
+    c.advance(1)
+    equal(emptyText(), "No Head appearance has an item named like \"owl\".", "the old message")
+end)
+
+test("search empty state: looks the armor type hides are named as hidden", function()
+    local c = classState()
+    TC.BrowserState.SelectClass(1)
+    TC.BrowserState.SelectArmorType("Plate")
+    TC.BrowserState.SetSearch("cloth hood")
+    c.advance(1)
+    equal(shownIDs(), "", "Plate hides the cloth look")
+    equal(emptyText(), HIDDEN_PLATE, "the message")
+    TC.BrowserState.SetSearch("hood")
+    equal(emptyText(), "1 Head appearance named like \"hood\" is hidden by your filters.", "the message follows the search")
+    TC.BrowserState.SetSearch("owl")
+    equal(emptyText(), "No Head appearance has an item named like \"owl\".", "nothing in the slot: the old message")
+end)
+
 test("armor type: the item list of an appearance of two types lists only the items of the chosen type", function()
     local c = classState()
     TC.BrowserState.SelectClass(1)
@@ -7000,6 +7055,67 @@ test("B whole: a bottom-row flyout is moved up to end at the grid's bottom; four
     check(not inFlyout("1s") and inFlyout("5s"), "the wheel over it scrolls its rows")
     equal(TC.BrowserState.View().page, 1, "not the page")
     noErrors(c, "bottom row")
+end)
+
+-- A modified click on a flyout row (HandleModifiedItemClick,
+-- ItemButtonTemplate.lua:372): two rows of the same item.
+local function modifiedClickFlyout(opts)
+    local c, tabs = visitTwice(opts)
+    tabs[1].scripts.OnClick(tabs[1])
+    local frames = tileFrames(c)
+    local itemID = frames[24].appearance.id * 10 + 1
+    c.ah.listings = { listing("Item " .. itemID, itemID, 100, { itemSuffix = 1 }),
+        listing("Item " .. itemID, itemID, 200, { itemSuffix = 2 }) }
+    c.click(frames[24].button)
+    c.advance(10)
+    c.click(frames[24].button)
+    local fly = itemListFrame(c)
+    local rows = findAll(c, function(w) return w.kind == "Frame" and w.parent == fly and w.scripts.OnMouseUp and visible(w) end)
+    equal(#rows, 2, "two rows")
+    return c, rows
+end
+
+test("flyout row: a Shift-click passes the item's C_Item.GetItemInfo link to the handler and does not buy", function()
+    local c, rows = modifiedClickFlyout()
+    local sends = #c.ah.sends
+    c.modifier = "CHATLINK"
+    rows[1].scripts.OnMouseUp(rows[1], "LeftButton")
+    equal(#c.modifiedClicks, 1, "the handler is called once")
+    equal(c.modifiedClicks[1], "link", "with the link GetItemInfo answers")
+    check(not TC.Buy.IsOpen(), "no buy dialog")
+    equal(#c.ah.sends, sends, "nothing sent")
+    c.modifier = "DRESSUP"
+    rows[1].scripts.OnMouseUp(rows[1], "LeftButton")
+    equal(#c.modifiedClicks, 2, "a Ctrl-click goes to the handler too")
+    noErrors(c, "shift-click")
+end)
+
+test("flyout row: with no link at all, or without the handler, a modified click does nothing and raises nothing", function()
+    local c, rows = modifiedClickFlyout()
+    local getItemInfo = C_Item.GetItemInfo
+    C_Item.GetItemInfo = function() return nil end
+    c.modifier = "CHATLINK"
+    local ok, err = pcall(rows[2].scripts.OnMouseUp, rows[2], "LeftButton")
+    C_Item.GetItemInfo = getItemInfo
+    check(ok, "no error without a link: " .. tostring(err))
+    equal(#c.modifiedClicks, 0, "the handler is not called")
+    local handler = HandleModifiedItemClick
+    HandleModifiedItemClick = nil
+    ok, err = pcall(rows[1].scripts.OnMouseUp, rows[1], "LeftButton")
+    HandleModifiedItemClick = handler
+    check(ok, "no error without the handler: " .. tostring(err))
+    equal(#c.modifiedClicks, 0, "and it is not called")
+    noErrors(c, "no link")
+end)
+
+test("flyout row: a click without a modifier, or with another button, leaves the handler alone", function()
+    local c, rows = modifiedClickFlyout()
+    rows[1].scripts.OnMouseUp(rows[1], "LeftButton")
+    c.modifier = "CHATLINK"
+    rows[1].scripts.OnMouseUp(rows[1], "RightButton")
+    equal(#c.modifiedClicks, 0, "the handler is not called")
+    check(not TC.Buy.IsOpen(), "no buy dialog")
+    noErrors(c, "plain click")
 end)
 
 test("B whole: a second click on the open tile, the close mark, Escape, a click outside, an arrow and the wheel close the flyout", function()
@@ -10407,7 +10523,7 @@ test("D1 slash: /tc alts and /tc skipgreys flip their setting and print it; /tc 
     equal(tooltipSettings(), before, "blizz changes nothing")
     equal(said("debug"), "TC: Debug mode enabled", "debug")
     equal(said("debug"), "TC: Debug mode disabled", "debug off")
-    local help = "TC: /tc lists these commands.\nTC: /tc help lists these commands.\nTC: /tc debug turns debug output on or off."
+    local help = "TC: /tc lists these commands.\nTC: /tc help lists these commands.\nTC: /tc look <item link or id> shows the item's look on the Appearances tab of the open auction house.\nTC: /tc debug turns debug output on or off."
     equal(said("help"), help, "help")
     equal(said(""), help, "/tc alone prints the help")
     equal(said("whatever"), help, "an unknown word prints the help")
@@ -11690,8 +11806,8 @@ local function stored()
         tostring(db.lowestPrice), tostring(db.skipPoorAndCommon), tostring(db.browser.scanWhenShown) }, "/")
 end
 local FIRST_RUN = "true/full/orange/notCollected/true/true/true"
-local HELP_WITH_PAGE = "TC: /tc opens the settings.\nTC: /tc debug turns debug output on or off."
-local OLD_HELP = "TC: /tc lists these commands.\nTC: /tc help lists these commands.\nTC: /tc debug turns debug output on or off."
+local HELP_WITH_PAGE = "TC: /tc opens the settings.\nTC: /tc look <item link or id> shows the item's look on the Appearances tab of the open auction house.\nTC: /tc debug turns debug output on or off."
+local OLD_HELP = "TC: /tc lists these commands.\nTC: /tc help lists these commands.\nTC: /tc look <item link or id> shows the item's look on the Appearances tab of the open auction house.\nTC: /tc debug turns debug output on or off."
 local FUNNEL_FILE = "Interface\\AddOns\\TransmogChecker\\Media\\funnel"
 local GEAR = "common-dropdown-a-button-settings-shadowless"
 -- The page's preview, as text: for each sample tooltip its shown lines,
@@ -11843,7 +11959,7 @@ test("D2 Defaults restores each of the seven", function()
     noErrors(c, "defaults")
 end)
 
-test("D2 /tc opens the page, /tc help prints two lines; in combat one line, and the page opens after combat", function()
+test("D2 /tc opens the page, /tc help prints three lines; in combat one line, and the page opens after combat", function()
     local c = d2()
     equal(said(c, ""), "", "/tc prints nothing")
     equal(#c.settings.opened, 1, "/tc opens the page")
@@ -13892,6 +14008,518 @@ test("unlisted: a one-hand weapon the off hand lists gets an off-hand tile", fun
     -- location only, which the off hand's own list read already breaks
 end)
 
+-- In game the looks the list leaves out answered camera 0 (and drew small);
+-- Appearances.Camera, which every tile frames with, picks another.
+local function unlistedCamera(a)
+    return TC.Appearances.Camera(a)
+end
+local function cameraState(more, opts)
+    opts = opts or {}
+    local c = bootState(outsideFixture(more, opts))
+    TC.BrowserState.Refresh()
+    state().SelectSlot("legs")
+    return c
+end
+local function legAppearance(id)
+    for _, a in ipairs(TC.Appearances.List("legs")) do if a.id == id then return a end end
+    return { id = id, slot = "legs", category = CAT.Legs, categories = {} }
+end
+
+test("camera: a listed look keeps its own camera", function()
+    local c = cameraState(nil, { sourceCameras = { [20011] = 777 } })
+    equal(unlistedCamera(legAppearance(2001)), 486, "own camera")
+    noMisuse(c)
+end)
+
+test("camera: a look the list leaves out takes its source's camera", function()
+    local c = cameraState(nil, { sourceCameras = { [WOOLLIES_ITEM] = 777 } })
+    equal(unlistedCamera(legAppearance(WOOLLIES)), 777, "source camera")
+    noMisuse(c)
+end)
+
+test("camera: a source that answers 0, or no such function, gives a listed look's camera of the slot", function()
+    for _, way in ipairs({ "answers 0", "missing" }) do
+        local c = cameraState(nil, { noCameraBySource = way == "missing" })
+        equal(unlistedCamera(legAppearance(WOOLLIES)), 486, way .. ": the listed look's camera")
+        noMisuse(c)
+    end
+end)
+
+test("camera: nothing answers, the look's own answer stays; a raise gives no error", function()
+    local c = cameraState(nil, { noCameraBySource = true, noList = true })
+    equal(unlistedCamera(legAppearance(WOOLLIES)), 0, "own answer 0")
+    local ids = C_TransmogCollection.GetAppearanceCameraIDBySource
+    C_TransmogCollection.GetAppearanceCameraIDBySource = function() error("fake: raised") end
+    C_TransmogCollection.GetAppearanceCameraID = function() error("fake: raised") end
+    equal(unlistedCamera(legAppearance(WOOLLIES)), nil, "a raise gives nothing")
+    C_TransmogCollection.GetAppearanceCameraIDBySource = ids
+end)
+
+test("camera: on a weapon slot an unlisted look takes a camera of its own category, not another weapon type's", function()
+    local list = everyWeapon()
+    for _, a in ipairs(list) do
+        if a.category == CAT.Dagger then a.camera = 1600 elseif a.category == CAT.OneHSword then a.camera = 1400 end
+    end
+    list[#list + 1] = { id = 64300, uiOrder = 0, sources = { 643001 }, category = CAT.Dagger, outsideList = true, classes = {} }
+    list[#list + 1] = { id = 64301, uiOrder = 0, sources = { 643011 }, category = CAT.OneHSword, outsideList = true, classes = {} }
+    local c = slotState({ appearances = list })
+    state().SelectSlot("mainhand")
+    local function weapon(id, category)
+        return { id = id, slot = "mainhand", category = category, categories = {} }
+    end
+    equal(TC.Appearances.Camera(weapon(64300, CAT.Dagger)), 1600, "the dagger's camera")
+    equal(TC.Appearances.Camera(weapon(64301, CAT.OneHSword)), 1400, "the sword's camera")
+    noMisuse(c)
+end)
+
+end)()
+
+---------------------------------------------------------------- Jump to an item's look (State.ShowLook)
+
+;(function()
+-- The view's filters as one text: Show / For sale only / class / armor
+-- type / weapon type / unticked Source entries / sort.
+local function filters()
+    local v = state().View()
+    local show, sort, off = nil, nil, {}
+    for _, e in ipairs(v.filters) do if e.selected then show = e.value end end
+    for _, e in ipairs(v.sorts) do if e.selected then sort = e.value end end
+    for _, e in ipairs(v.sources) do if not e.selected then off[#off + 1] = tostring(e.value) end end
+    return table.concat({ tostring(show), tostring(v.forSaleOnly), v.classes.text,
+        v.armorTypes and v.armorTypes.text or "-", v.weaponTypes and v.weaponTypes.text or "-",
+        table.concat(off, ","), tostring(sort) }, " / ")
+end
+local function lit()
+    local out = {}
+    for _, tile in ipairs(state().View().tiles) do
+        if tile.highlight then out[#out + 1] = tile.appearance.id end
+    end
+    return table.concat(out, ",")
+end
+-- The class fixture's head looks on the shown tab (Enter), Show All.
+local function lookState(filler, opts)
+    local c = classState(filler, opts)
+    state().Enter()
+    return c
+end
+local function link(itemID, name)
+    return ("|cff1eff00|Hitem:%d::::::::60:::::|h[%s]|h|r"):format(itemID, name or "Item")
+end
+local function said(c, msg)
+    local from = #c.printed
+    SlashCmdList.TC(msg)
+    local out = {}
+    for i = from + 1, #c.printed do out[#out + 1] = plain(c.printed[i]) end
+    return table.concat(out, "\n")
+end
+
+test("look: on page 3 under the current sort: slot selected, search cleared, page 3, tile highlighted; the other filters unchanged", function()
+    local c = lookState(80)
+    state().SelectSlot("feet")
+    state().SetSearch("Cloth")
+    local before = filters()
+    -- the Warlock's looks: 101, 105, 106, then 2001 on; 2046 is the 49th
+    equal(state().ShowLook(20461), true, "answers the tile")
+    local v = state().View()
+    equal(chosenSlot(v), "Head", "the look's slot")
+    equal(v.search, "", "the search cleared")
+    equal(v.page, 3, "the page holding it")
+    equal(lit(), "2046", "that tile highlighted")
+    equal(filters(), before, "no other filter changed")
+    local changes = c.changes
+    c.advance(3)
+    equal(lit(), "", "the highlight ends after a few seconds")
+    check(c.changes > changes, "and the panel is told")
+    noErrors(c, "page 3")
+end)
+
+test("look: Show Not collected and the look collected: Show becomes All, saved; class, armor, Source and For sale only unchanged", function()
+    local c = lookState()
+    c.collectedSources[1011] = true
+    state().Refresh()
+    state().SelectClass(1)
+    state().SelectArmorType("Cloth")
+    state().SetFilter("notCollected")
+    equal(shownIDs(), "", "Show and Cloth hide the collected cloth hood")
+    state().ShowLook(1011)
+    equal(filters(), "all / false / Warrior / Subclass 4.1 / - /  / default", "Show All, the rest as it was")
+    equal(TransmogCheckerDB.browser.show, "all", "saved as a click saves it")
+    equal(lit(), "101", "the tile")
+    noErrors(c, "show")
+end)
+
+test("look: armor type Leather and a cloth look: All armor types, saved; Show unchanged. A class that cannot wear it: All classes", function()
+    local c = lookState()
+    state().SelectClass(1)
+    state().SelectArmorType("Leather")
+    state().SetFilter("notCollected")
+    state().ShowLook(1011)
+    equal(filters(), "notCollected / false / Warrior / All armor types / - /  / default", "armor type loosened only")
+    equal(TransmogCheckerDB.browser.armorType, "all", "saved")
+    equal(lit(), "101", "the cloth hood")
+    -- the Warlock wears no plate: the class becomes All classes
+    state().SelectClass(9)
+    state().ShowLook(1041)
+    equal(filters(), "notCollected / false / All classes / All armor types / - /  / default", "class loosened")
+    equal(TransmogCheckerDB.browser.class, "all", "saved")
+    equal(lit(), "104", "the plate helm")
+    noErrors(c, "armor")
+end)
+
+test("look: For sale only on and the look not for sale: For sale only off, saved", function()
+    local c = lookState()
+    state().SetForSaleOnly(true)
+    state().ShowLook(1011)
+    equal(filters(), "all / false / Warlock / - / - /  / default", "For sale only off")
+    equal(TransmogCheckerDB.browser.forSaleOnly, false, "saved")
+    equal(lit(), "101", "the tile")
+    noErrors(c, "for sale")
+end)
+
+test("look: the Source filter leaving out the look's only source type ticks that type again, the others stay unticked", function()
+    local c = lookState()
+    state().SetSource(4, false)
+    state().SetSource(2, false)
+    equal(shownIDs(), "", "World Drop unticked hides every look")
+    state().ShowLook(1011)
+    equal(filters(), "all / false / Warlock / - / - / 2 / default", "World Drop ticked, Quest still not")
+    equal(lit(), "101", "the tile")
+    noErrors(c, "source")
+end)
+
+test("look: weapon slot: a look of another weapon type selects its type; one the class has none of widens to All classes", function()
+    local c = slotState({ appearances = everyWeapon() })
+    state().Enter()
+    state().SetFilter("all")
+    state().SelectSlot("mainhand")
+    c.advance(1)
+    state().SelectClass("all")
+    state().SelectWeaponType(CAT.Dagger)
+    state().ShowLook(14011)
+    equal(filters(), "all / false / All classes / - / One-Handed Swords /  / default", "One-Handed Swords chosen")
+    equal(lit(), "1401", "the sword")
+    -- the Warlock has no one-handed axes
+    state().SelectClass(9)
+    state().SelectWeaponType(nil)
+    state().ShowLook(13011)
+    equal(filters(), "all / false / All classes / - / All weapon types /  / default", "All classes")
+    equal(lit(), "1301", "the axe")
+    -- from another slot: the slot follows the look
+    state().SelectSlot("head")
+    state().ShowLook(14021)
+    equal(chosenSlot(state().View()), "Main hand", "back on the main hand")
+    equal(lit(), "1402", "the second sword")
+    noErrors(c, "weapons")
+end)
+
+test("look: a weapon slot whose weapon types are not learnt yet: the jump ends once they are", function()
+    local c = slotState({ appearances = everyWeapon() })
+    state().Enter()
+    state().SetFilter("all")
+    equal(state().ShowLook(14011), true, "answers that it waits")
+    equal(lit(), "", "no list yet")
+    c.advance(1)
+    equal(chosenSlot(state().View()), "Main hand", "main hand")
+    equal(lit(), "1401", "the sword once the weapon types are learnt")
+    noErrors(c, "waiting")
+end)
+
+test("look: a Shift-click on a row of the tab's own item list links the item and does not jump", function()
+    local c, rows = modifiedClickFlyout()
+    local getItemInfo = C_Item.GetItemInfo
+    C_Item.GetItemInfo = function(item) return "Item", link(c.idOf(item)) end
+    c.modifier = "CHATLINK"
+    rows[1].scripts.OnMouseUp(rows[1], "LeftButton")
+    C_Item.GetItemInfo = getItemInfo
+    equal(#c.modifiedClicks, 1, "linked")
+    check(state().View().list ~= nil, "the item list stays open")
+    equal(lit(), "", "no jump")
+    noErrors(c, "own row")
+end)
+
+-- Ten legs looks and Ancestral Woollies (64241, item 157220), which the
+-- client's list leaves out (as measured in game on 2026-12-02).
+local WOOLLIES, WOOLLIES_ITEM = 64241, 157220
+local function woolliesState()
+    local list = Fake.appearances(10, 0, CAT.Legs, 2000)
+    list[#list + 1] = { id = WOOLLIES, uiOrder = 0, sources = { WOOLLIES_ITEM }, category = CAT.Legs,
+        outsideList = true, classes = {} }
+    list[#list + 1] = { id = 900, uiOrder = 0, sources = { 9001 }, category = CAT.Warglaives, classes = {} }
+    local c = bootState({ appearances = list })
+    state().Refresh()
+    state().Enter()
+    state().SetFilter("all")
+    return c
+end
+
+test("look: a look the client's list leaves out and the slot's scan found gets its tile", function()
+    local c = woolliesState()
+    state().SelectSlot("legs")
+    c.ah.listings = { listing("Item " .. WOOLLIES_ITEM, WOOLLIES_ITEM, 272) }
+    state().ScanAgain()
+    c.advance(10)
+    state().SelectSlot("head")
+    state().SetSearch("nothing")
+    equal(state().ShowLook(link(WOOLLIES_ITEM, "Ancestral Woollies")), true, "answers the tile")
+    equal(chosenSlot(state().View()), "Legs", "legs")
+    equal(state().View().search, "", "search cleared")
+    equal(lit(), tostring(WOOLLIES), "its tile")
+    noErrors(c, "unlisted")
+end)
+
+test("look: no appearance, no slot, or left out and not scanned: filters, search and page stay; the tab says why", function()
+    local c = woolliesState()
+    state().SelectSlot("legs")
+    state().SetSearch("Item")
+    local before, page = filters(), state().View().page
+    local function unchanged(what)
+        local v = state().View()
+        equal(filters(), before, what .. ": filters")
+        equal(v.search .. " " .. v.page .. " " .. chosenSlot(v), "Item " .. page .. " Legs", what .. ": search, page, slot")
+        equal(lit(), "", what .. ": no highlight")
+    end
+    equal(state().ShowLook(777777), false, "no appearance")
+    equal(state().View().status, "This item has no appearance.", "the line")
+    unchanged("no appearance")
+    equal(state().ShowLook(9001), false, "a category no slot lists")
+    equal(state().View().status, "No slot of this tab lists this item's look.", "the line")
+    unchanged("no slot")
+    equal(state().ShowLook(WOOLLIES_ITEM), false, "left out, not scanned")
+    equal(state().View().status, "This look is not in the Legs list. A scan of the slot finds it if it is for sale.",
+        "the line")
+    unchanged("not scanned")
+    c.advance(8)
+    equal(state().View().status, "Not scanned yet", "the line ends after a few seconds")
+    -- a scan that does not find it
+    state().ScanAgain()
+    c.advance(10)
+    state().ShowLook(WOOLLIES_ITEM)
+    equal(state().View().status, "This look is not in the Legs list, and the slot's last scan did not find it for sale.",
+        "after a scan")
+    unchanged("scanned")
+    -- a raise is no error
+    local getItemInfo = C_TransmogCollection.GetItemInfo
+    C_TransmogCollection.GetItemInfo = function() error("fake: GetItemInfo failed") end
+    local ok, answer = pcall(state().ShowLook, 20011)
+    C_TransmogCollection.GetItemInfo = getItemInfo
+    check(ok and answer == false, "a raise answers false, raises nothing")
+    check(tostring(state().lastError):find("GetItemInfo failed", 1, true), "kept in lastError")
+    unchanged("raise")
+    noErrors(c, "no tile")
+end)
+
+-- The whole addon, the tab shown on head, a search that hides the cloth hood.
+local function shownTab()
+    local c, tabs = visitTwice(classFixture(30))
+    tabs[1].scripts.OnClick(tabs[1])
+    state().SetSearch("Leather")
+    return c, tabs
+end
+local function litFrame(c, id)
+    for _, frame in ipairs(tileFrames(c)) do
+        if frame.appearance and frame.appearance.id == id and visible(frame) then return frame.highlight == true end
+    end
+    return false
+end
+
+test("look: a Shift-click on an item link while the tab is shown jumps; not with a chat box open, another modifier or the tab not shown", function()
+    local c = shownTab()
+    c.modifier = "CHATLINK"
+    c.activeChat = {}
+    HandleModifiedItemClick(link(1011, "Cloth Hood"))
+    equal(state().View().search, "Leather", "an open chat box takes the link: no jump")
+    c.activeChat = nil
+    c.modifier = "DRESSUP"
+    HandleModifiedItemClick(link(1011, "Cloth Hood"))
+    equal(state().View().search, "Leather", "Ctrl: no jump")
+    c.modifier = "CHATLINK"
+    HandleModifiedItemClick(link(1011, "Cloth Hood"))
+    equal(state().View().search, "", "jumped: search cleared")
+    equal(lit(), "101", "the tile highlighted")
+    check(litFrame(c, 101), "its frame drawn highlighted")
+    equal(c.modifiedClicks[#c.modifiedClicks], link(1011, "Cloth Hood"), "Blizzard's handler still ran")
+    -- the tab not shown
+    state().SetSearch("Leather")
+    selectBuy()
+    HandleModifiedItemClick(link(1011, "Cloth Hood"))
+    equal(state().View().search, "Leather", "Buy tab shown: no jump")
+    equal(AuctionHouseFrame.displayMode[1], "BuyTab", "the window stays on Buy")
+    noErrors(c, "shift-click")
+end)
+
+test("look: /tc look with the auction house closed says it must be open; open, it shows the tab and jumps", function()
+    local c = login(classFixture(30))
+    equal(said(c, "look 1011"), "TC: Open the auction house to show an item's look.", "never opened")
+    c.openAuction()
+    local tab = tabsOf(c)[1]
+    equal(tab.selected, false, "the window opens on Buy")
+    equal(said(c, "look " .. link(1011, "Cloth Hood")), "", "prints nothing")
+    equal(tab.selected, true, "our tab selected")
+    equal(lit(), "101", "the tile highlighted")
+    c.closeAuction()
+    equal(said(c, "look 1011"), "TC: Open the auction house to show an item's look.", "closed again")
+    local usage = "TC: /tc look <item link or id> shows the item's look on the Appearances tab of the open auction house."
+    equal(said(c, "look"), usage, "no item: the help line")
+    equal(said(c, "look hood"), usage, "not a link or an id: the help line")
+    noErrors(c, "slash look")
+end)
+
+-- QA's findings on jump-to-look (fix spec 1-7).
+test("look: a search the player types while a jump waits drops the jump (QA1)", function()
+    local c = slotState({ appearances = everyWeapon() })
+    state().Enter()
+    state().SetFilter("all")
+    equal(state().ShowLook(14011), true, "waits for the weapon types")
+    state().SetSearch("Item 1302")
+    c.advance(1)
+    equal(state().View().search, "Item 1302", "the search typed after the jump started")
+    equal(lit(), "", "no tile lit")
+    noErrors(c, "qa1")
+end)
+
+test("look: a Show or sort change while a jump waits drops it; the jump's own changes do not", function()
+    local function waiting()
+        local c = slotState({ appearances = everyWeapon() })
+        state().Enter()
+        state().SetFilter("all")
+        state().SelectClass("all")
+        equal(state().ShowLook(14011), true, "waits for the weapon types")
+        return c
+    end
+    local c = waiting()
+    state().SetFilter("notCollected")
+    c.advance(1)
+    equal(filters():match("^%S+"), "notCollected", "Show as the player chose")
+    equal(lit(), "", "filter: no tile lit")
+    c = waiting()
+    state().SetSort("priceHigh")
+    c.advance(1)
+    equal(lit(), "", "sort: no tile lit")
+    c = waiting()
+    c.advance(1)
+    equal(lit(), "1401", "untouched: the jump lands")
+    noErrors(c, "dropped")
+end)
+
+test("look: a waiting jump, then a newer jump with no appearance: the older does not land (QA7c)", function()
+    local c = slotState({ appearances = everyWeapon() })
+    state().Enter()
+    state().SetFilter("all")
+    equal(state().ShowLook(14011), true, "the first waits")
+    equal(state().ShowLook(777777), false, "the second has no appearance")
+    c.advance(1)
+    equal(lit(), "", "the older jump does not land after a newer one failed")
+    equal(state().View().status, "This item has no appearance.", "the newer one's line stays")
+    noErrors(c, "qa7c")
+end)
+
+test("look: a jump as the scan starts, Price low to high: the tile stays on the page shown as prices arrive (QA6b)", function()
+    local prices = {}
+    for id = 1001, 1360 do prices[id] = 100000 - id end
+    local c = scanState(prices, { saved = { scanWhenShown = false, show = "all", sort = "priceLow" } })
+    state().Enter()
+    state().ScanAgain()
+    local look = 1300
+    equal(state().ShowLook(look * 10 + 1), true, "the tile")
+    local function onPage()
+        for _, t in ipairs(state().View().tiles) do
+            if t.appearance and t.appearance.id == look then return true end
+        end
+        return false
+    end
+    for _, dt in ipairs({ 0, 0.3, 0.6, 1, 2, 30 }) do
+        c.advance(dt)
+        check(onPage(), ("+%.1f s: the jumped-to look on the page shown, page %d"):format(dt, state().View().page))
+    end
+    equal(lit(), "", "the highlight lasted its 3 s only")
+    -- the player's own page turn ends it
+    local page = state().View().page
+    state().PreviousPage()
+    state().ScanAgain()
+    c.advance(30)
+    equal(state().View().page, page - 1, "a new scan leaves the page the player turned to")
+    noErrors(c, "qa6b")
+end)
+
+test("look: /tc look from the Buy tab with Scan when shown on browses only the look's slot (QA3b)", function()
+    local c = login({ appearances = manySlots(), saved = { scanWhenShown = true, show = "all", sort = "priceLow", slot = "head" } })
+    c.openAuction()
+    local before = #c.ah.sends
+    equal(said(c, "look 20011"), "", "prints nothing")
+    c.advance(30)
+    check(#c.ah.sends > before, "a scan went out")
+    for i = before + 1, #c.ah.sends do
+        local first = (c.ah.sends[i].query.itemClassFilters or {})[1]
+        equal(first and first.inventoryType, Enum.InventoryType.IndexLegsType, "send " .. (i - before) .. " is the legs scan's")
+    end
+    equal(chosenSlot(state().View()), "Legs", "legs")
+    noErrors(c, "qa3b")
+end)
+
+test("look: the line saying why a look has no tile ends when the player picks another slot (QA2)", function()
+    local c = woolliesState()
+    state().SelectSlot("legs")
+    equal(state().ShowLook(WOOLLIES_ITEM), false, "no tile")
+    state().SelectSlot("head")
+    equal(state().View().status, "Not scanned yet", "Head's own line")
+    noErrors(c, "qa2")
+end)
+
+test("look: a Shift-click on an item with no look is silent; /tc look still says why (QA5)", function()
+    local c = shownTab()
+    c.modifier = "CHATLINK"
+    local status = state().View().status
+    HandleModifiedItemClick(link(777777, "Healing Potion"))
+    equal(state().View().status, status, "no line for a stack split")
+    equal(state().View().search, "Leather", "nothing changed")
+    equal(said(c, "look 777777"), "", "/tc look prints nothing")
+    equal(state().View().status, "This item has no appearance.", "the tab says why")
+    noErrors(c, "qa5")
+end)
+
+test("look: a list not final while Collections is shown is no answer: the jump waits for the whole list", function()
+    local c = narrowedState()
+    local S = TC.BrowserState
+    S.Enter()
+    CollectionsJournal = { IsShown = function() return true end }
+    local ok, err = pcall(function()
+        S.Refresh()
+        equal(S.View().count, "4 appearances", "the narrowed list shown")
+        equal(S.ShowLook(10201), true, "waits")
+        equal(lit(), "", "no tile yet")
+    end)
+    CollectionsJournal = nil
+    check(ok, tostring(err))
+    S.Refresh()
+    c.advance(1)
+    equal(lit(), "1020", "the tile once the list is whole")
+end)
+
+test("look: a slot whose last read found nothing and whose new read waits: the jump waits for that read", function()
+    local c = narrowedState({ filterLag = "frame" })
+    local S = TC.BrowserState
+    S.Enter()
+    local list = C_TransmogCollection.GetCategoryAppearances
+    C_TransmogCollection.GetCategoryAppearances = function() error("fake: list read failed") end
+    S.Refresh()
+    C_TransmogCollection.GetCategoryAppearances = list
+    S.SelectSlot("feet")
+    equal(S.ShowLook(10201), true, "waits for the new read")
+    c.frame()
+    equal(chosenSlot(S.View()), "Head", "head")
+    equal(lit(), "1020", "the tile once the read answered")
+end)
+
+test("look: /tc look with the auction house open and the tab opener raising prints nothing; the raise is kept", function()
+    local c = login(classFixture(30))
+    c.openAuction()
+    local isShown = rawget(AuctionHouseFrame, "IsShown")
+    AuctionHouseFrame.IsShown = function() error("fake: IsShown failed") end
+    local out = said(c, "look 1011")
+    AuctionHouseFrame.IsShown = isShown
+    equal(out, "", "no line saying the auction house must be open")
+    check(tostring(state().lastError):find("IsShown failed", 1, true), "kept in lastError")
+end)
 end)()
 
 test("TC-15 no forbidden collection call was made in the whole run", function()

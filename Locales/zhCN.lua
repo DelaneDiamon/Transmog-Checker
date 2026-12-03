@@ -8,6 +8,7 @@ TC.Locales.zhCN = { name = "简体中文", plural = function() return "other" en
     SLASH_HELP_HELP = "/tc help 列出这些命令。",
     SLASH_HELP_DEBUG = "/tc debug 开启或关闭调试输出。",
     SLASH_HELP_OPENS = "/tc 打开设置。",
+    SLASH_HELP_LOOK = "/tc look <物品链接或ID>：在已打开的拍卖行“外观”标签页中显示该物品的外观。",
     DEBUG_ON = "调试模式已开启",
     DEBUG_OFF = "调试模式已关闭",
     SLASH_ALTS_ALWAYS = "同外观的其他物品：总是",
@@ -208,7 +209,15 @@ TC.Locales.zhCN = { name = "简体中文", plural = function() return "other" en
     EMPTY_NOTHING_FOR_SALE = "此处显示的部位“%s”外观目前都不在拍卖行。",
     SHOW_ALL_APPEARANCES = "显示所有外观",
     EMPTY_NO_SEARCH = "部位“%s”没有外观拥有名称类似“%s”的物品。",
+    EMPTY_HIDDEN_SEARCH = { other = "%d 个部位“%s”的外观有名称类似“%s”的物品，但被筛选条件隐藏。" },
     CLEAR_SEARCH = "清除搜索",
+
+    -- jump to an item's look (State.ShowLook)
+    LOOK_NEED_AH = "打开拍卖行以显示物品的外观。",
+    LOOK_NO_APPEARANCE = "此物品没有外观。",
+    LOOK_NO_SLOT = "此标签页没有列出此物品外观的部位。",
+    LOOK_NOT_SCANNED = "此外观不在部位“%s”的列表中。如果它在售，扫描该部位即可找到。",
+    LOOK_NOT_FOUND = "此外观不在部位“%s”的列表中，该部位上次扫描也未发现它在售。",
 
     -- the buy dialog
     BUY_FINDING = "正在寻找最便宜的拍卖",

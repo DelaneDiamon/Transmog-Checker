@@ -112,6 +112,8 @@ end
 --   setClassFires   SetClassFilter fires TRANSMOG_COLLECTION_UPDATED at once
 --   noTransmog      C_TransmogCollection is nil
 --   noList          C_TransmogCollection.GetCategoryAppearances is nil
+--   sourceCameras   { [sourceID] = cameraID } for GetAppearanceCameraIDBySource (else 0)
+--   noCameraBySource  C_TransmogCollection.GetAppearanceCameraIDBySource is nil
 --   noCompare       CollectionWardrobeUtil is nil
 --   noSortSources   CollectionWardrobeUtil.SortSources is nil
 --   sourcesNil      GetAppearanceSources returns nil
@@ -134,6 +136,7 @@ end
 --   noClassList     C_SpecializationInfo and C_CreatureInfo are nil
 --   sourceItems     { [sourceID] = itemID } (default: the source id itself)
 --   sourceInfoNil   GetSourceInfo answers nothing
+--   noModifiedClick IsModifiedClick and HandleModifiedItemClick are nil
 --   noAuctionHouse  C_AuctionHouse is nil
 --   noAuction       a list of C_AuctionHouse function names that are nil
 --   noTimer         C_Timer is nil
@@ -734,7 +737,9 @@ function Fake.new(opts)
     function geterrorhandler()
         return function(err) c.errors[#c.errors + 1] = tostring(err) end
     end
+    -- hooksecurefunc([table,] name, hook): without a table, a global
     function hooksecurefunc(object, name, hook)
+        if type(object) == "string" then object, name, hook = _G, object, name end
         local original = object[name]
         object[name] = function(...)
             original(...)
@@ -1206,6 +1211,25 @@ function Fake.new(opts)
         end,
     }
     c.loading = {}
+
+    -- Modified clicks: c.modifier is nil or "CHATLINK"/"DRESSUP". The handler
+    -- (ItemButtonTemplate.lua:372) records its link in c.modifiedClicks and
+    -- answers true while a modifier is down. noModifiedClick: both are nil.
+    c.modifier, c.modifiedClicks = nil, {}
+    IsModifiedClick = not opts.noModifiedClick and function(action)
+        if action then return c.modifier == action end
+        return c.modifier ~= nil
+    end or nil
+    HandleModifiedItemClick = not opts.noModifiedClick and function(link)
+        misuse(type(link) == "string", "HandleModifiedItemClick with " .. type(link))
+        c.modifiedClicks[#c.modifiedClicks + 1] = link
+        return c.modifier ~= nil
+    end or nil
+    -- The active chat edit box (ChatFrameUtil.GetActiveWindow,
+    -- Blizzard_ChatFrameBase/Shared/ChatFrameUtil.lua:511-513): c.activeChat,
+    -- nil while no chat box is open.
+    c.activeChat = nil
+    ChatFrameUtil = { GetActiveWindow = function() return c.activeChat end }
 
     -- The auction house. Every C_AuctionHouse access is recorded in
     -- auctionTouches. c.ah holds the fake server: listings (rows with name,
@@ -1691,7 +1715,23 @@ function Fake.new(opts)
                 end
             end
         end,
-        GetAppearanceCameraID = function() return 486 end,
+        -- TransmogItemsDocumentation.lua:132-146: a number, 0 for a look the
+        -- client's list leaves out (as measured in game on 2026-12-02: 485
+        -- for the listed looks of Legs); a fixture entry's own camera field
+        -- overrides either.
+        GetAppearanceCameraID = function(id)
+            misuse(type(id) == "number", "GetAppearanceCameraID with " .. type(id))
+            local a = byID[id]
+            if a and a.camera then return a.camera end
+            if a and (a.unlisted or a.outsideList) then return 0 end
+            return 486
+        end,
+        -- TransmogItemsDocumentation.lua:148-161: by source, opts.sourceCameras
+        -- { [sourceID] = cameraID }, else 0.
+        GetAppearanceCameraIDBySource = function(sourceID)
+            misuse(type(sourceID) == "number", "GetAppearanceCameraIDBySource with " .. type(sourceID))
+            return (opts.sourceCameras or {})[sourceID] or 0
+        end,
         -- TransmogItemsDocumentation.lua:296-315: name, isWeapon,
         -- canHaveIllusions, canMainHand, canOffHand, canRanged, or nothing.
         GetCategoryInfo = function(category)
@@ -1742,6 +1782,7 @@ function Fake.new(opts)
         PlayerHasTransmog = forbid("PlayerHasTransmog"),
     }
     if opts.noList then T.GetCategoryAppearances = nil end
+    if opts.noCameraBySource then T.GetAppearanceCameraIDBySource = nil end
     if opts.noFilterCategorySet then T.SetSearchAndFilterCategory = nil end
     if opts.noCategoryTotal then T.GetCategoryTotal = nil end
     if opts.noFilteredTotal then T.GetFilteredCategoryTotal = nil end

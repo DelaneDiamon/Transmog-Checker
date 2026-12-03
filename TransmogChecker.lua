@@ -102,8 +102,8 @@ end
 -- The help; with the settings page, the page's two lines (addon-settings v1, Entry points).
 local L = TC.L
 local function help()
-    local lines = TC.Settings and TC.Settings.Available() and { L.SLASH_HELP_OPENS, L.SLASH_HELP_DEBUG }
-        or { L.SLASH_HELP_LIST, L.SLASH_HELP_HELP, L.SLASH_HELP_DEBUG }
+    local lines = TC.Settings and TC.Settings.Available() and { L.SLASH_HELP_OPENS, L.SLASH_HELP_LOOK, L.SLASH_HELP_DEBUG }
+        or { L.SLASH_HELP_LIST, L.SLASH_HELP_HELP, L.SLASH_HELP_LOOK, L.SLASH_HELP_DEBUG }
     for _, line in ipairs(lines) do say(line) end
 end
 
@@ -114,7 +114,8 @@ function TransmogChecker_OpenSettings()
 end
 
 -- Slash command handling: /tc alone opens the settings page (the help
--- without it); alts and skipgreys stay shortcuts to their settings.
+-- without it); alts and skipgreys stay shortcuts to their settings; look
+-- jumps to an item's look on the Appearances tab.
 SLASH_TC1 = "/tc"
 SlashCmdList["TC"] = function(msg)
     local cmd = (msg or ""):match("^%s*(%S+)")
@@ -133,6 +134,16 @@ SlashCmdList["TC"] = function(msg)
     elseif cmd == "skipgreys" or cmd == "greys" or cmd == "grays" then
         TC.SetSetting("skipPoorAndCommon", not TC.Setting("skipPoorAndCommon"))
         say(TC.Setting("skipPoorAndCommon") and L.SLASH_GREYS_OFF or L.SLASH_GREYS_ON)
+    elseif cmd == "look" then
+        -- the rest is an item link or an item id; its look is shown on the
+        -- Appearances tab while the auction house is open (State.ShowLook)
+        local rest = (msg or ""):match("^%s*%S+%s*(.-)%s*$") or ""
+        local item = tonumber(rest) or (rest:find("item:%d+") and rest) or nil
+        if not item then
+            say(L.SLASH_HELP_LOOK)
+        elseif not (TC.BrowserState and TC.BrowserState.ShowLook) or TC.BrowserState.ShowLook(item) == nil then
+            say(L.LOOK_NEED_AH)
+        end
     else
         help()
     end

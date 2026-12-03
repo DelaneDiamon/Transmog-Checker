@@ -10,6 +10,7 @@ TC.Locales.enUS = { name = "English", strings = {
     SLASH_HELP_HELP = "/tc help lists these commands.",
     SLASH_HELP_DEBUG = "/tc debug turns debug output on or off.",
     SLASH_HELP_OPENS = "/tc opens the settings.",
+    SLASH_HELP_LOOK = "/tc look <item link or id> shows the item's look on the Appearances tab of the open auction house.",
     DEBUG_ON = "Debug mode enabled",
     DEBUG_OFF = "Debug mode disabled",
     SLASH_ALTS_ALWAYS = "Other items with this look: always",
@@ -210,7 +211,15 @@ TC.Locales.enUS = { name = "English", strings = {
     EMPTY_NOTHING_FOR_SALE = "No %s appearance shown here is on the auction house right now.",
     SHOW_ALL_APPEARANCES = "Show all appearances",
     EMPTY_NO_SEARCH = "No %s appearance has an item named like \"%s\".",
+    EMPTY_HIDDEN_SEARCH = { one = "%d %s appearance named like \"%s\" is hidden by your filters.", other = "%d %s appearances named like \"%s\" are hidden by your filters." },
     CLEAR_SEARCH = "Clear search",
+
+    -- jump to an item's look (State.ShowLook)
+    LOOK_NEED_AH = "Open the auction house to show an item's look.",
+    LOOK_NO_APPEARANCE = "This item has no appearance.",
+    LOOK_NO_SLOT = "No slot of this tab lists this item's look.",
+    LOOK_NOT_SCANNED = "This look is not in the %s list. A scan of the slot finds it if it is for sale.",
+    LOOK_NOT_FOUND = "This look is not in the %s list, and the slot's last scan did not find it for sale.",
 
     -- the buy dialog
     BUY_FINDING = "Finding the cheapest auction",

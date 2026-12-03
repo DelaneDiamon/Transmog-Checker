@@ -11,6 +11,7 @@ end, strings = {
     SLASH_HELP_HELP = "/tc help lista estes comandos.",
     SLASH_HELP_DEBUG = "/tc debug ativa ou desativa a depuração.",
     SLASH_HELP_OPENS = "/tc abre as configurações.",
+    SLASH_HELP_LOOK = "/tc look <link ou ID do item> mostra a aparência do item na aba Aparências da casa de leilões aberta.",
     DEBUG_ON = "Modo de depuração ativado",
     DEBUG_OFF = "Modo de depuração desativado",
     SLASH_ALTS_ALWAYS = "Itens com esta aparência: sempre",
@@ -211,7 +212,15 @@ end, strings = {
     EMPTY_NOTHING_FOR_SALE = "Nenhuma aparência do espaço %s exibida aqui está na casa de leilões no momento.",
     SHOW_ALL_APPEARANCES = "Mostrar todas as aparências",
     EMPTY_NO_SEARCH = "Nenhuma aparência do espaço %s tem um item com nome parecido com \"%s\".",
+    EMPTY_HIDDEN_SEARCH = { one = "%d aparência do espaço %s com nome parecido com \"%s\" está oculta pelos seus filtros.", other = "%d aparências do espaço %s com nome parecido com \"%s\" estão ocultas pelos seus filtros." },
     CLEAR_SEARCH = "Limpar busca",
+
+    -- jump to an item's look (State.ShowLook)
+    LOOK_NEED_AH = "Abra a casa de leilões para mostrar a aparência de um item.",
+    LOOK_NO_APPEARANCE = "Este item não tem aparência.",
+    LOOK_NO_SLOT = "Nenhum espaço desta aba lista a aparência deste item.",
+    LOOK_NOT_SCANNED = "Esta aparência não está na lista do espaço %s. Uma verificação do espaço a encontra se estiver à venda.",
+    LOOK_NOT_FOUND = "Esta aparência não está na lista do espaço %s, e a última verificação do espaço não a encontrou à venda.",
 
     -- the buy dialog
     BUY_FINDING = "Procurando o leilão mais barato",

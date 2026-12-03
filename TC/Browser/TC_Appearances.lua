@@ -1065,3 +1065,49 @@ function Appearances.DisplaySource(appearance)
     local all = TCol.GetAllAppearanceSources and TCol.GetAllAppearanceSources(appearance.id)
     return type(all) == "table" and all[1] or nil
 end
+
+-- The camera a tile frames the look with. In game (2026-12-02, Orc, Legs,
+-- /tcprobe tab page) every look in Collections' list answered
+-- GetAppearanceCameraID with 485, and every look the list leaves out answered
+-- 0, which draws the model small and stuck to the top of the tile. Such a look
+-- takes, in order, the camera of the source its tile shows
+-- (GetAppearanceCameraIDBySource, TransmogItemsDocumentation.lua:148-161 of
+-- the forever branch of Gethe/wow-ui-source), then that of the first look
+-- Collections lists for the same category, kept for the session when it is
+-- not 0. Without either the answer is the look's own, as before.
+local listedCameras = {}
+
+local function camera(call, ...)
+    local ok, id = pcall(call, ...)
+    return ok and type(id) == "number" and id ~= 0 and id or nil
+end
+
+function Appearances.Camera(appearance)
+    local TCol = C_TransmogCollection
+    local own
+    if TCol and TCol.GetAppearanceCameraID then
+        local ok, answer = pcall(TCol.GetAppearanceCameraID, appearance.id)
+        own = ok and answer or nil
+    end
+    if not (TCol and (own == 0 or own == nil)) then return own end
+    local entry = TC.Slots[appearance.slot]
+    if TCol.GetAppearanceCameraIDBySource then
+        local ok, sourceID = pcall(Appearances.DisplaySource, appearance)
+        local id = ok and sourceID and camera(TCol.GetAppearanceCameraIDBySource, sourceID)
+        if id then return id end
+    end
+    local key = appearance.category
+    if listedCameras[key] then return listedCameras[key] end
+    if entry and key and TCol.GetCategoryAppearances then
+        local ok, infos = pcall(TCol.GetCategoryAppearances, key, location(entry.slotID))
+        for _, info in ipairs(ok and type(infos) == "table" and infos or {}) do
+            local id = info.visualID and not info.isHideVisual and TCol.GetAppearanceCameraID
+                and camera(TCol.GetAppearanceCameraID, info.visualID)
+            if id then
+                listedCameras[key] = id
+                return id
+            end
+        end
+    end
+    return own
+end

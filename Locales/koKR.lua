@@ -8,6 +8,7 @@ TC.Locales.koKR = { name = "한국어", plural = function() return "other" end, 
     SLASH_HELP_HELP = "/tc help: 이 명령어 목록을 표시합니다.",
     SLASH_HELP_DEBUG = "/tc debug: 디버그 출력을 켜거나 끕니다.",
     SLASH_HELP_OPENS = "/tc: 설정을 엽니다.",
+    SLASH_HELP_LOOK = "/tc look <아이템 링크 또는 ID>: 열린 경매장의 형상 탭에 아이템의 형상을 표시합니다.",
     DEBUG_ON = "디버그 모드 켜짐",
     DEBUG_OFF = "디버그 모드 꺼짐",
     SLASH_ALTS_ALWAYS = "같은 형상의 다른 아이템: 항상",
@@ -208,7 +209,15 @@ TC.Locales.koKR = { name = "한국어", plural = function() return "other" end, 
     EMPTY_NOTHING_FOR_SALE = "여기 표시된 %s 부위의 형상 중 현재 경매장에 있는 것이 없습니다.",
     SHOW_ALL_APPEARANCES = "모든 형상 표시",
     EMPTY_NO_SEARCH = "%s 부위의 형상 중 이름이 \"%s\"와(과) 비슷한 아이템이 있는 형상이 없습니다.",
+    EMPTY_HIDDEN_SEARCH = { other = "%d개의 %s 부위 형상에 이름이 \"%s\"와(과) 비슷한 아이템이 있지만 필터 때문에 숨겨져 있습니다." },
     CLEAR_SEARCH = "검색 지우기",
+
+    -- jump to an item's look (State.ShowLook)
+    LOOK_NEED_AH = "아이템의 형상을 보려면 경매장을 여세요.",
+    LOOK_NO_APPEARANCE = "이 아이템에는 형상이 없습니다.",
+    LOOK_NO_SLOT = "이 탭의 어느 부위도 이 아이템의 형상을 표시하지 않습니다.",
+    LOOK_NOT_SCANNED = "이 형상은 %s 부위 목록에 없습니다. 판매 중이라면 부위를 스캔하면 찾을 수 있습니다.",
+    LOOK_NOT_FOUND = "이 형상은 %s 부위 목록에 없으며, 부위의 마지막 스캔에서도 판매 중인 것을 찾지 못했습니다.",
 
     -- the buy dialog
     BUY_FINDING = "가장 저렴한 경매를 찾는 중",
