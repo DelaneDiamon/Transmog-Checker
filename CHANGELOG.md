@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.3 (2026-12-02)
+
+- Fixed: a look's tooltip on the Appearances tab names the cheapest item for sale, instead of another item with the same look that may not be sold at all.
+- Fixed: tooltips and the Source filter now count every item with a look, including items the game's Collections leaves out (such as some world drops), each once and only once the game knows its name.
+
 ## 1.1.2 (2026-12-02)
 
 - Fixed: the Appearances tab now shows every look the scan finds for sale, including looks the game's Collections list leaves out (such as many low-level world drops).

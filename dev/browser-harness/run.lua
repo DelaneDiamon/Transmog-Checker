@@ -7840,6 +7840,287 @@ test("F3 tooltip: the last lines follow the tile's state", function()
     check(not again:find("Click", 1, true) and not again:find("No answer", 1, true), "checking again: no hint, got\n" .. again)
 end)
 
+-- 2026-12-02 in-game report: the Native Pants tile was headed "Lace Pants", a quest
+-- source of the look, though only Native Pants is for sale. A look for sale heads
+-- its tooltip with the cheapest item for sale.
+do
+-- more: the look's sources, sourceTypes, categoryOmits and collectedSource,
+-- and items added to the two pants
+local function lacePantsState(listings, more)
+    more = more or {}
+    local items = {
+        [650002] = { name = "Native Pants", quality = 3, bindType = 2, subType = "Cloth", equipLoc = "INVTYPE_LEGS", classID = 4, subClassID = 1 },
+        [650009] = { name = "Lace Pants", quality = 3, bindType = 1, subType = "Cloth", equipLoc = "INVTYPE_LEGS", classID = 4, subClassID = 1 },
+    }
+    for itemID, item in pairs(more.items or {}) do items[itemID] = item end
+    local c = bootState({ realSortSources = true,
+        appearances = { { id = 65000, uiOrder = 5, category = 10, classes = { [9] = true },
+            sources = more.sources or { 650002, 650009 }, sourceTypes = more.sourceTypes or { 4, 2 },
+            categoryOmits = more.categoryOmits, collectedSource = more.collectedSource } },
+        items = items,
+        saved = { show = "all", scanWhenShown = false, sort = "priceLow", slot = "legs", class = "own", armorType = "all", forSaleOnly = false } })
+    c.qualityColors = { [3] = { 0, 0.44, 0.87 } }
+    -- Blizzard's default-source pick (CollectionsUtil.lua:3-39, forever branch): the uncollected quest source wins
+    Constants = Constants or { Transmog = { NoTransmogID = 0 } }
+    CollectionWardrobeUtil.GetDefaultSourceIndex = function(sources, primarySourceID)
+        local collectedSourceIndex, unusableSourceIndex, uncollectedSourceIndex
+        for i, sourceInfo in ipairs(sources) do
+            if sourceInfo.isCollected then
+                if sourceInfo.useError then
+                    if not unusableSourceIndex or primarySourceID == sourceInfo.sourceID then unusableSourceIndex = i end
+                elseif primarySourceID == sourceInfo.sourceID then collectedSourceIndex = i; break
+                elseif not collectedSourceIndex then
+                    collectedSourceIndex = i
+                    if primarySourceID == Constants.Transmog.NoTransmogID then break end
+                end
+            elseif not uncollectedSourceIndex or primarySourceID == sourceInfo.sourceID then
+                uncollectedSourceIndex = i
+            end
+        end
+        return collectedSourceIndex or unusableSourceIndex or uncollectedSourceIndex or 1
+    end
+    c.ah.listings = listings
+    TC.BrowserState.Refresh()
+    TC.BrowserState.ScanAgain()
+    c.advance(30)
+    return c
+end
+local function lacePantsTip()
+    local lines = TC.BrowserState.TileTooltip(TC.BrowserState.View().tiles[1].appearance)
+    return lines, stateTip(TC.BrowserState.View().tiles[1].appearance)
+end
+
+test("F3 tooltip: a look for sale heads with the cheapest item for sale", function()
+    lacePantsState({ listing("Native Pants", 650002, 235), listing("Native Pants", 650002, 900) })
+    local lines, text = lacePantsTip()
+    equal(lines[1].text, "Native Pants", "head; tooltip:\n" .. text)
+    check(text:find("Lowest price", 1, true), "a lowest price line, got\n" .. text)
+end)
+
+test("F3 tooltip: the head takes the cheapest item's quality colour and bind line", function()
+    lacePantsState({ listing("Native Pants", 650002, 235) })
+    local lines, text = lacePantsTip()
+    equal(lines[1].text, "Native Pants", "head; tooltip:\n" .. text)
+    equal(lines[1].color[3], 0.87, "quality colour (blue)")
+    check(text:find("Binds when equipped", 1, true), "the cheapest item's bind line, got\n" .. text)
+end)
+
+test("F3 tooltip: the head names the cheapest variant once its name is known", function()
+    local c = lacePantsState({ listing("Native Pants", 650002, 235, { itemSuffix = 7 }), listing("Native Pants", 650002, 900, { itemSuffix = 9 }) })
+    c.ah.keyNames["650002:7"] = "Native Pants of the Whale"
+    -- opening the item list asks for the variants' names
+    TC.BrowserState.ClickTile(TC.BrowserState.View().tiles[1].appearance)
+    TC.BrowserState.View()
+    c.advance(1)
+    TC.BrowserState.KeyInfoReceived(650002)
+    TC.BrowserState.View()
+    local lines, text = lacePantsTip()
+    equal(lines[1].text, "Native Pants of the Whale", "head; tooltip:\n" .. text)
+end)
+
+test("F3 tooltip: a look not for sale keeps Collections' default source as its head", function()
+    -- as in game (appearance 65955): the left-out Native Pants source's id is the higher
+    lacePantsState({}, { sources = { 650009, 650012 }, sourceTypes = { 2, 4 }, categoryOmits = { [650012] = true },
+        items = { [650012] = { name = "Native Pants", quality = 3, bindType = 2, subType = "Cloth", equipLoc = "INVTYPE_LEGS",
+            classID = 4, subClassID = 1 } } })
+    local lines, text = lacePantsTip()
+    equal(lines[1].text, "Lace Pants", "head; tooltip:\n" .. text)
+    check(text:find("\nNative Pants | World Drop", 1, true), "Native Pants among the other items, got\n" .. text)
+    check(text:find("Not for sale", 1, true), "not for sale line, got\n" .. text)
+end)
+
+-- Measured in game on 2026-12-02 (/tcprobe, appearance 65955): GetAppearanceSources
+-- gave only the Lace Pants quest source; GetAllAppearanceSources also gave the
+-- Native Pants world drop, and for appearance 64956 a source whose item never got
+-- a name (item 215379, not on the server).
+local OMITS_NATIVE = { categoryOmits = { [650002] = true } }
+local function lacePantsShown()
+    for _, tile in ipairs(TC.BrowserState.View().tiles) do
+        if tile.appearance and tile.appearance.id == 65000 then return true end
+    end
+    return false
+end
+-- Native Pants collected, Lace Pants, and a vendor source the category leaves
+-- out whose item fails to load
+local PHANTOM = { sources = { 650002, 650009, 650099 }, sourceTypes = { 4, 2, 3 }, collectedSource = 650002,
+    categoryOmits = { [650099] = true }, items = { [650099] = { load = "fail" } } }
+
+test("F3 tooltip: an item for sale that GetAppearanceSources leaves out heads the tooltip", function()
+    local c = lacePantsState({ listing("Native Pants", 650002, 235) }, OMITS_NATIVE)
+    local lines, text = lacePantsTip()
+    equal(lines[1].text, "Native Pants", "head; tooltip:\n" .. text)
+    check(text:find("\nLace Pants | Quest", 1, true), "Lace Pants among the other items, got\n" .. text)
+    noErrors(c, "left-out source")
+end)
+
+test("Source filter: a source GetAppearanceSources leaves out counts for the look", function()
+    local c = lacePantsState({}, OMITS_NATIVE)
+    check(lacePantsShown(), "shown with every source ticked")
+    TC.BrowserState.SetSource(2, false)
+    check(lacePantsShown(), "Quest off: its World Drop source keeps it")
+    TC.BrowserState.SetSource(4, false)
+    equal(lacePantsShown(), false, "Quest and World Drop off: gone")
+    noErrors(c, "Source filter")
+end)
+
+test("F3 tooltip: a left-out source whose item fails to load gives no line and no error; the look still shows", function()
+    local c = lacePantsState({}, PHANTOM)
+    stateTip(TC.BrowserState.View().tiles[1].appearance)
+    c.advance(1)
+    check(lacePantsShown(), "the look still shows")
+    local lines, text = lacePantsTip()
+    equal(lines[1].text, "Native Pants", "the collected source heads; tooltip:\n" .. text)
+    check(not text:find("Retrieving", 1, true), "no retrieving line, got\n" .. text)
+    for i, line in ipairs(lines) do check(type(line.text) == "string" and line.text ~= "", "line " .. i .. " blank") end
+    check(text:find("\nLace Pants | Quest", 1, true), "Lace Pants listed, got\n" .. text)
+    noErrors(c, "browser tooltip")
+    -- the item tooltip's other items, on a fresh client
+    c = lacePantsState({}, PHANTOM)
+    c.fire("ADDON_LOADED", "TransmogChecker")
+    check(TC.SetSetting("otherItems", "always"), "the setting is taken")
+    local link = "|cff0070dd|Hitem:650009::::::::60:9::::::|h[Lace Pants]|h|r"
+    c.hoverItem(link)
+    c.advance(1)
+    local after = table.concat(c.hoverItem(link), "\n")
+    check(not after:find("Retrieving", 1, true), "no retrieving line once the item failed, got\n" .. after)
+    check(after:find("Native Pants", 1, true), "Native Pants listed, got\n" .. after)
+    noErrors(c, "item tooltip")
+end)
+
+test("F3 tooltip: a raise for a left-out source's info leaves out that source only", function()
+    local c = lacePantsState({ listing("Native Pants", 650002, 235) }, OMITS_NATIVE)
+    local appearance = TC.BrowserState.View().tiles[1].appearance
+    local info = C_TransmogCollection.GetSourceInfo
+    C_TransmogCollection.GetSourceInfo = function(s) if s == 650002 then error("boom") end return info(s) end
+    local ok, lines = pcall(TC.BrowserState.TileTooltip, appearance)
+    C_TransmogCollection.GetSourceInfo = info
+    check(ok, "no error: " .. tostring(lines))
+    equal(lines[1].text, "Lace Pants", "the category's source heads")
+    noErrors(c, "raise")
+end)
+
+-- A source only GetAllAppearanceSources gives is listed once its item has a name,
+-- after the category's sources, and not when its item is already listed.
+local NATIVE_LATE = { name = "Native Pants", quality = 3, bindType = 2, subType = "Cloth", equipLoc = "INVTYPE_LEGS",
+    classID = 4, subClassID = 1, load = 1 }
+local function lateNative()
+    return { sources = { 650009, 650012 }, sourceTypes = { 2, 4 }, categoryOmits = { [650012] = true },
+        items = { [650012] = NATIVE_LATE } }
+end
+local LACE_LINK = "|cff0070dd|Hitem:650009::::::::60:9::::::|h[Lace Pants]|h|r"
+
+test("F3 tooltip: a left-out source whose item fails to load shows no Retrieving line at the first hover", function()
+    local c = lacePantsState({}, PHANTOM)
+    local first = stateTip(TC.BrowserState.View().tiles[1].appearance)
+    check(not first:find("Retrieving", 1, true), "no retrieving line, got\n" .. first)
+    noErrors(c, "first hover")
+end)
+
+test("F3 tooltip: a left-out source whose item never answers is never listed", function()
+    local c = lacePantsState({}, { sources = { 650002, 650009, 650099 }, sourceTypes = { 4, 2, 3 }, collectedSource = 650002,
+        categoryOmits = { [650099] = true }, items = { [650099] = { load = "never" } } })
+    stateTip(TC.BrowserState.View().tiles[1].appearance)
+    c.advance(30)
+    local later = stateTip(TC.BrowserState.View().tiles[1].appearance)
+    check(not later:find("Retrieving", 1, true), "no retrieving line after 30 s, got\n" .. later)
+    check(later:find("\nLace Pants | Quest", 1, true), "Lace Pants listed, got\n" .. later)
+    noErrors(c, "never answers")
+end)
+
+test("item tooltip: a left-out source without a name is not listed, and joins once named", function()
+    local c = lacePantsState({}, PHANTOM)
+    c.fire("ADDON_LOADED", "TransmogChecker")
+    check(TC.SetSetting("otherItems", "always"), "the setting is taken")
+    local first = table.concat(c.hoverItem(LACE_LINK), "\n")
+    check(not first:find("Retrieving", 1, true), "no retrieving line at the first hover, got\n" .. first)
+    c = lacePantsState({}, lateNative())
+    c.fire("ADDON_LOADED", "TransmogChecker")
+    check(TC.SetSetting("otherItems", "always"), "the setting is taken")
+    first = table.concat(c.hoverItem(LACE_LINK), "\n")
+    check(not first:find("Retrieving", 1, true) and not first:find("Native Pants", 1, true), "nothing listed yet, got\n" .. first)
+    c.advance(2)
+    local after = table.concat(c.hoverItem(LACE_LINK), "\n")
+    check(after:find("Native Pants", 1, true), "Native Pants listed once named, got\n" .. after)
+    noErrors(c, "item tooltip")
+end)
+
+test("Source filter: a left-out source without a name counts for nothing, also after its item failed", function()
+    local c = lacePantsState({}, PHANTOM)
+    TC.BrowserState.SetSource(2, false)
+    TC.BrowserState.SetSource(4, false)
+    equal(lacePantsShown(), false, "Vendor only, before the item failed")
+    -- the item fails (a tooltip asks for its name)
+    TC.BrowserState.SetSource(2, true)
+    stateTip(TC.BrowserState.View().tiles[1].appearance)
+    c.advance(1)
+    TC.BrowserState.SetSource(2, false)
+    equal(lacePantsShown(), false, "Vendor only, after the item failed")
+    noErrors(c, "Source filter")
+end)
+
+test("Source filter: a left-out source counts once its item's name arrives", function()
+    local c = lacePantsState({}, lateNative())
+    TC.BrowserState.SetSource(2, false)
+    equal(lacePantsShown(), false, "Quest off, Native Pants not named yet")
+    -- the tooltip asks for the name; the listener redraws
+    TC.BrowserState.SetSource(2, true)
+    stateTip(TC.BrowserState.View().tiles[1].appearance)
+    c.advance(2)
+    TC.BrowserState.SetSource(2, false)
+    check(lacePantsShown(), "Quest off: Native Pants' World Drop keeps it once named")
+    noErrors(c, "Source filter")
+end)
+
+test("F3 tooltip: a look not for sale keeps its head when a left-out source's name loads", function()
+    local c = lacePantsState({}, lateNative())
+    local appearance = TC.BrowserState.View().tiles[1].appearance
+    local lines1 = TC.BrowserState.TileTooltip(appearance)
+    c.advance(2)
+    local lines2, text = lacePantsTip()
+    equal(lines1[1].text, "Lace Pants", "head before the load")
+    equal(lines2[1].text, "Lace Pants", "head after the load; tooltip:\n" .. text)
+    check(text:find("\nNative Pants | World Drop", 1, true), "Native Pants listed once named, got\n" .. text)
+end)
+
+test("F3 tooltip: a collected left-out source does not take the head of a look not for sale", function()
+    lacePantsState({}, { sources = { 650009, 650012 }, sourceTypes = { 2, 4 }, categoryOmits = { [650012] = true },
+        collectedSource = 650012, items = { [650012] = { name = "Native Pants", quality = 3, bindType = 2, subType = "Cloth",
+            equipLoc = "INVTYPE_LEGS", classID = 4, subClassID = 1 } } })
+    local lines, text = lacePantsTip()
+    equal(lines[1].text, "Lace Pants", "Collections' default source heads; tooltip:\n" .. text)
+end)
+
+test("F3 tooltip: a look for sale heads with a left-out item once its name arrives", function()
+    local c = lacePantsState({ listing("Native Pants", 650012, 235) }, lateNative())
+    local lines1 = TC.BrowserState.TileTooltip(TC.BrowserState.View().tiles[1].appearance)
+    equal(lines1[1].text, "Lace Pants", "head while Native Pants has no name")
+    c.advance(2)
+    local lines2, text = lacePantsTip()
+    equal(lines2[1].text, "Native Pants", "head once named; tooltip:\n" .. text)
+    noErrors(c, "for sale")
+end)
+
+test("F3 tooltip: a left-out source of an item already listed is not listed again", function()
+    local c = lacePantsState({}, { sources = { 650002, 650009, 650098 }, sourceTypes = { 4, 2, 4 },
+        categoryOmits = { [650098] = true } })
+    local info = C_TransmogCollection.GetSourceInfo
+    C_TransmogCollection.GetSourceInfo = function(s)
+        local r = info(s)
+        if s == 650098 and type(r) == "table" then
+            r.itemID = 650002; r.name = "Native Pants"; r.quality = 3
+        end
+        return r
+    end
+    local ok, text = pcall(stateTip, TC.BrowserState.View().tiles[1].appearance)
+    C_TransmogCollection.GetSourceInfo = info
+    check(ok, "no error: " .. tostring(text))
+    local n = 0
+    for _ in text:gmatch("Native Pants") do n = n + 1 end
+    equal(n, 1, "Native Pants rows (Lace Pants heads); tooltip:\n" .. text)
+    noErrors(c, "duplicate item")
+end)
+end
+
 test("F3 tooltip: a partial scan result has a price and no age", function()
     local c = scanState({ [1010] = 500, [1020] = 300, [1030] = 700 })
     c.ah.pageSize = 2

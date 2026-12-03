@@ -144,7 +144,10 @@ local function itemOf(link)
         bindsOnEquip = found.bindType ~= nil and found.bindType == (binds and binds.OnEquip or 2) }
     local State = TC.BrowserState
     local others = {}
-    for _, source in ipairs(TC.Appearances.Sources(found.appearance)) do
+    local sources, unnamed = TC.Appearances.Sources(found.appearance)
+    -- an extra source without a name joins the list once its item has one
+    for _, id in ipairs(unnamed) do request(id) end
+    for _, source in ipairs(sources) do
         if source.sourceID == found.sourceID then
             item.source = State.SourceLine(source)
         elseif source.itemID ~= itemID then

@@ -4881,3 +4881,259 @@ SlashCmdList["TCPROBE"] = function(msg)
     return base(msg)
 end
 end)()
+
+-- "/tcprobe tab <appearanceID | item link | item <itemID>>" (default
+-- appearance 64956; the Appearances tab leaves a look out, or heads its
+-- tile with the wrong item): prints and keeps (db.tab) the tab's state as
+-- TC.BrowserState.View answers it, whether the look is on the page shown,
+-- and, for the look and for the slot's list, each filter stage of the tab
+-- (TC_BrowserState.lua typed and shown) as the public functions answer it;
+-- then the client's two source lists for the look side by side, the first
+-- lines of its tile tooltip and, with its flyout open, its cheapest row.
+-- An item is turned into its appearance (C_TransmogCollection.GetItemInfo).
+-- The old "/tcprobe tab" (a test tab on the auction window) is shadowed.
+-- The tab's own list, collected and price tables are local to
+-- TC_BrowserState.lua: the stages are rebuilt from TC.Appearances.List,
+-- IsCollected and SessionPrice, which can differ from them (said where so).
+-- Reads only: changes no filter, page, slot or saved setting, so only the
+-- page shown is looked at. Needs TransmogChecker loaded.
+;(function()
+local function say(text)
+    print("TCProbe tab: " .. text)
+    db.tab = db.tab or {}
+    if #db.tab < 100 then db.tab[#db.tab + 1] = text end
+end
+
+-- The selected entry of one of View's entry lists, or nil.
+local function selected(entries)
+    for _, entry in ipairs(type(entries) == "table" and entries or {}) do
+        if entry.selected then return entry end
+    end
+end
+
+local function tab(msg)
+    local S, A, TCol = TC and TC.BrowserState, TC and TC.Appearances, C_TransmogCollection
+    if not (S and A and TC.Slots) then return say("TransmogChecker is not loaded; done.") end
+    -- an item link or "item <id>" names an item, a bare number an appearance
+    local itemID = tonumber(msg:match("item:(%d+)") or msg:lower():match("^%s*item%s+(%d+)"))
+    local id = not itemID and tonumber(msg:match("(%d+)")) or nil
+    if itemID then
+        local info = call(TCol, "GetItemInfo", itemID)
+        id = info[1]
+        say(("item %d: GetItemInfo appearance %s, source %s%s"):format(itemID, tostring(info[1]), tostring(info[2]),
+            info.error and ", raised " .. info.error or info.missing and ", missing" or ""))
+        if type(id) ~= "number" then return say("no appearance; done.") end
+    end
+    id = id or 64956
+    local answer = call(S, "View")
+    local v = answer[1]
+    if type(v) ~= "table" then return say(("View: %s; done."):format(tostring(answer.error or "missing"))) end
+    -- 1. the tab's state
+    local slot = selected(v.slots)
+    local slotKey = slot and slot.key
+    local show = selected(v.filters)
+    say(("appearance %d; slot %s; Show %s (value %s); For sale only %s"):format(id, tostring(slotKey),
+        tostring(v.filter), tostring(show and show.value), tostring(v.forSaleOnly)))
+    local class = type(v.classes) == "table" and selected(v.classes.entries)
+    local classID = class and type(class.value) == "number" and class.value or nil
+    local _, _, ownID = UnitClass("player")
+    say(("class %s (value %s; own class %s)"):format(tostring(type(v.classes) == "table" and v.classes.text),
+        tostring(class and class.value), tostring(ownID)))
+    local armor = type(v.armorTypes) == "table" and selected(v.armorTypes.entries)
+    local armorType = armor and armor.value
+    local weapon = type(v.weaponTypes) == "table" and selected(v.weaponTypes.entries)
+    say(("armor type %s (value %s); weapon type %s"):format(
+        v.armorTypes and tostring(v.armorTypes.text) or "no dropdown", tostring(armorType),
+        v.weaponTypes and tostring(weapon and weapon.name) or "no dropdown"))
+    local off, named = {}, {}
+    for _, entry in ipairs(type(v.sources) == "table" and v.sources or {}) do
+        named[entry.value] = true
+        if not entry.selected then off[entry.value] = true end
+    end
+    local offText = {}
+    for key in pairs(off) do offText[#offText + 1] = tostring(key) end
+    table.sort(offText)
+    say(("Source: %d entries, off: %s"):format(type(v.sources) == "table" and #v.sources or 0,
+        offText[1] and table.concat(offText, ",") or "none"))
+    local sort = selected(v.sorts)
+    say(("search %q; sort %s; filtersChanged %s; scanWhenShown %s"):format(tostring(v.search),
+        tostring(sort and sort.value), tostring(v.filtersChanged), tostring(v.scanWhenShown)))
+    say(("page %s, %q, paging %s; count %q; status %q"):format(tostring(v.page), tostring(v.pageText),
+        tostring(v.paging), tostring(v.count), tostring(v.status)))
+    say(("empty state: %s"):format(type(v.empty) == "table"
+        and ("%q / %q"):format(tostring(v.empty.title), tostring(v.empty.text)) or "none"))
+    say(("lastError %s"):format(tostring(S.lastError)))
+    -- 2. the page shown; another page is not looked at, since turning it
+    -- (NextPage) changes the tab's page
+    local tile, at
+    for i, t in ipairs(type(v.tiles) == "table" and v.tiles or {}) do
+        if type(t.appearance) == "table" and t.appearance.id == id then tile, at = t, i end
+    end
+    say(("page shown: %d tiles; the look %s"):format(type(v.tiles) == "table" and #v.tiles or 0, tile
+        and ("is tile %d (collected %s, strip %s, price %s)"):format(at, tostring(tile.collected),
+            tostring(tile.strip), tostring(tile.price)) or "is not on it (other pages not read)"))
+    -- 4. the slot's list as TC reads it (the tab's own list, with the looks
+    -- its scans add, has no public accessor)
+    if not slotKey then return say("no slot selected; done.") end
+    local listed = call(A, "List", slotKey)
+    local list = type(listed[1]) == "table" and listed[1] or {}
+    local look
+    for _, a in ipairs(list) do
+        if a.id == id then look = a end
+    end
+    say(("TC.Appearances.List(%q): %s appearances, note %s, not final %s; holds it: %s"):format(slotKey,
+        listed[1] and #list or tostring(listed.error or listed[1]), tostring(listed[2]), tostring(listed[3]),
+        tostring(look ~= nil)))
+    look = (tile and tile.appearance) or look or { id = id, slot = slotKey, categories = {} }
+    -- the stages of typed and shown, rebuilt (TC_BrowserState.lua 406-580)
+    local entry = TC.Slots[slotKey]
+    local armorOn = entry and not entry.weapon and not entry.anyClass and armorType or nil
+    local search = (v.search or ""):lower()
+    local function keys(appearance)
+        local out, ok, sources = {}, pcall(A.Sources, appearance)
+        for _, source in ipairs(ok and type(sources) == "table" and sources or {}) do
+            local n = source.sourceType
+            out[(type(n) == "number" and named[n]) and n or "other"] = true
+        end
+        if not next(out) then out.other = true end
+        return out, ok and sources or tostring(sources)
+    end
+    local function stages(appearance)
+        local typed = (classID == nil or A.UsableBy(appearance, classID))
+            and (armorOn == nil or A.HasArmorType(appearance, armorOn))
+        local collected = A.IsCollected(appearance)
+        local value = show and show.value
+        local shown = value == "all" or (value == "pending" and S.Pending(appearance.id) ~= nil and not collected)
+            or (value == "collected" and collected) or (value == "notCollected" and not collected)
+        local sale = not v.forSaleOnly or S.SessionPrice(appearance.id) ~= nil
+        local source = not next(off)
+        if not source then
+            for key in pairs(keys(appearance)) do source = source or not off[key] end
+        end
+        local found = search == ""
+        for _, itemID in ipairs(found and {} or A.ItemIDs(appearance)) do
+            local name = A.ItemName(itemID)
+            found = found or (name ~= nil and name:lower():find(search, 1, true) ~= nil)
+        end
+        return { typed, typed and shown, typed and shown and sale, typed and shown and sale and source,
+            typed and shown and sale and source and found }
+    end
+    -- 3. the look
+    local copper, seenAt = S.SessionPrice(id)
+    say(("IsCollected %s; Pending %s; SessionPrice %s at %s"):format(tostring(A.IsCollected(look)),
+        tostring(S.Pending(id)), tostring(copper), tostring(seenAt)))
+    say(("UsableBy chosen class %s: %s; own class %s: %s"):format(tostring(classID),
+        classID and tostring(A.UsableBy(look, classID)) or "not narrowed", tostring(ownID),
+        tostring(ownID and A.UsableBy(look, ownID))))
+    say(("HasArmorType %s: %s"):format(tostring(armorOn),
+        armorOn and tostring(A.HasArmorType(look, armorOn)) or "not narrowed"))
+    local lookKeys, sources = keys(look)
+    say(("Sources: %s"):format(type(sources) == "table" and #sources .. " sources" or tostring(sources)))
+    for i, source in ipairs(type(sources) == "table" and sources or {}) do
+        if i > 6 then break end
+        say(("  source %s: item %s, sourceType %s, isCollected %s, name %s"):format(tostring(source.sourceID),
+            tostring(source.itemID), tostring(source.sourceType), tostring(source.isCollected), tostring(source.name)))
+    end
+    local keyText = {}
+    for key in pairs(lookKeys) do keyText[#keyText + 1] = tostring(key) end
+    table.sort(keyText)
+    say(("Source filter keys %s"):format(table.concat(keyText, ",")))
+    local names = {}
+    for _, itemID in ipairs(A.ItemIDs(look)) do names[#names + 1] = itemID .. "=" .. tostring(A.ItemName(itemID)) end
+    say(("items %s"):format(table.concat(names, " ")))
+    -- the client's two source lists side by side: GetAppearanceSources with
+    -- the category and location Appearances.Sources passes
+    -- (TC_Appearances.lua:999-1007, location 23-29), and
+    -- GetAllAppearanceSources with GetSourceInfo per source
+    local category = look.category
+    if category == nil and entry and entry.categories and entry.categories[1] then
+        local own = entry.categories[1]
+        category = Enum and Enum.TransmogCollectionType and Enum.TransmogCollectionType[own[1]] or own[2]
+    end
+    local location = { slotID = entry and entry.slotID,
+        type = Enum and Enum.TransmogType and Enum.TransmogType.Appearance or 0,
+        modification = Enum and Enum.TransmogModification and Enum.TransmogModification.Main or 0 }
+    local raw = call(TCol, "GetAppearanceSources", id, category, location)
+    local rawList = type(raw[1]) == "table" and raw[1] or {}
+    say(("GetAppearanceSources(%d, category %s, slotID %s): %s"):format(id, tostring(category),
+        tostring(location.slotID), type(raw[1]) == "table" and #rawList .. " sources"
+        or tostring(raw.error or raw.missing and "missing" or raw[1])))
+    local inRaw = {}
+    for i, s in ipairs(rawList) do
+        inRaw[s.sourceID] = true
+        if i <= 10 then
+            say(("  cat %s: item %s, type %s, collected %s, name %s, validForPlayer %s, useError %s"):format(
+                tostring(s.sourceID), tostring(s.itemID), tostring(s.sourceType), tostring(s.isCollected),
+                tostring(s.name), tostring(s.isValidSourceForPlayer), tostring(s.useError)))
+        end
+    end
+    local all = call(TCol, "GetAllAppearanceSources", id)
+    local allList = type(all[1]) == "table" and all[1] or {}
+    local onlyAll = {}
+    for _, sourceID in ipairs(allList) do
+        if not inRaw[sourceID] then onlyAll[#onlyAll + 1] = tostring(sourceID) end
+    end
+    say(("GetAllAppearanceSources: %s; not in GetAppearanceSources: %s"):format(type(all[1]) == "table"
+        and #allList .. " sources" or tostring(all.error or all.missing and "missing" or all[1]),
+        onlyAll[1] and table.concat(onlyAll, ",") or "none"))
+    for i, sourceID in ipairs(allList) do
+        if i > 10 then break end
+        local s = call(TCol, "GetSourceInfo", sourceID)[1]
+        s = type(s) == "table" and s or {}
+        say(("  all %s%s: item %s, type %s, collected %s, name %s"):format(tostring(sourceID),
+            inRaw[sourceID] and "" or " (only here)", tostring(s.itemID), tostring(s.sourceType),
+            tostring(s.isCollected), tostring(s.name)))
+    end
+    -- the tile tooltip as the tab builds it for this appearance table; it
+    -- asks for the names of items not loaded yet, as a hover does
+    local tip = call(S, "TileTooltip", look)
+    local tipLines = type(tip[1]) == "table" and tip[1] or {}
+    if tip.error or tip.missing then say("TileTooltip: " .. tostring(tip.error or "missing")) end
+    for i = 1, 3 do
+        local line = tipLines[i]
+        say(("tooltip line %d: %s%s"):format(i, line and tostring(line.text) or "none",
+            line and line.right and (" | " .. tostring(line.right)) or ""))
+    end
+    -- the cheapest row's item: only the open flyout's item list exposes rows
+    -- (View().list, itemList: kept check or scan, narrowed to the armor type)
+    local flyout = type(v.list) == "table" and v.list
+    if flyout and type(flyout.appearance) == "table" and flyout.appearance.id == id then
+        local first = flyout.rows and flyout.rows[1]
+        say(("flyout open on it: state %s, row 1 item %s, name %s, price %s"):format(tostring(flyout.state),
+            tostring(first and first.itemID), tostring(first and first.name), tostring(first and first.price)))
+    else
+        say("cheapest row's item: no public accessor unless its flyout is open (click its tile, then run again)")
+    end
+    local NAMES = { "class/armor type", "Show", "For sale only (SessionPrice)", "Source", "Search" }
+    local own = stages(look)
+    local drop = "none"
+    for i = 5, 1, -1 do
+        if not own[i] then drop = NAMES[i] end
+    end
+    say(("the look, stage by stage: %s %s %s %s %s; first to leave it out: %s"):format(tostring(own[1]),
+        tostring(own[2]), tostring(own[3]), tostring(own[4]), tostring(own[5]), drop))
+    -- the same stages over the list, to compare the last with View's count
+    local counts = { 0, 0, 0, 0, 0 }
+    for _, a in ipairs(list) do
+        local kept = stages(a)
+        for i = 1, 5 do
+            if kept[i] then counts[i] = counts[i] + 1 end
+        end
+    end
+    say(("list kept, stage by stage: %d %d %d %d %d (View count %q)"):format(counts[1], counts[2], counts[3],
+        counts[4], counts[5], tostring(v.count)))
+    say("done.")
+end
+
+local base = SlashCmdList["TCPROBE"]
+SlashCmdList["TCPROBE"] = function(msg)
+    local word, rest = (msg or ""):match("^%s*(%S*)%s*(.*)$")
+    if word:lower() == "tab" then
+        db.tab = {}
+        local ok, err = pcall(tab, rest or "")
+        if not ok then say("raised: " .. tostring(err)) end
+        return
+    end
+    return base(msg)
+end
+end)()

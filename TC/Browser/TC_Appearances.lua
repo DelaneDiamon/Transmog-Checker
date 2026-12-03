@@ -1009,22 +1009,48 @@ end
 -- The appearance's sources, each the client's AppearanceSourceInfo
 -- (TransmogItemsDocumentation.lua:212-228: sourceID, itemID, isCollected,
 -- sourceType, name and quality once the item is loaded), in Collections'
--- order: those of the category List read it from. A look the client's list
--- leaves out (Unlisted, measured on 2026-12-02) may get none there (unknown
--- in game); then, as for any appearance the category answers none for,
--- those of GetAllAppearanceSources, each GetSourceInfo's answer (the same
--- AppearanceSourceInfo). No answer is an empty list.
+-- order: those of the category List read it from, then the extras, sorted
+-- among themselves: every other source of GetAllAppearanceSources as
+-- GetSourceInfo answers it (the same AppearanceSourceInfo). The category's
+-- call leaves some out (measured in game on 2026-12-02: appearance 65955
+-- lacked its Native Pants world drop), and a look the client's list leaves
+-- out may get none there. An extra is listed only once its item has a name
+-- and only when no listed source has its item: appearance 64956's extra
+-- 196771 (item 215379) had no name in game on 2026-12-02, an item not on
+-- this server (TC-32) that would stay "Retrieving item information". A
+-- source whose info raises or answers nothing is left out. Answers the
+-- sources (no answer is an empty list), the items of the extras still
+-- without a name (to ask for: they join once named), and how many sources
+-- the category gave (they come first).
 function Appearances.Sources(appearance)
-    local sources = categorySources(appearance)
-    if sources then return sources end
+    local sources = categorySources(appearance) or {}
+    local own, unnamed = #sources, {}
     local TCol = C_TransmogCollection
-    if not (TCol and TCol.GetAllAppearanceSources and TCol.GetSourceInfo) then return {} end
-    local all, infos = TCol.GetAllAppearanceSources(appearance.id), {}
-    for _, sourceID in ipairs(type(all) == "table" and all or {}) do
-        local info = TCol.GetSourceInfo(sourceID)
-        if type(info) == "table" then infos[#infos + 1] = info end
+    if not (TCol and TCol.GetAllAppearanceSources and TCol.GetSourceInfo) then return sources, unnamed, own end
+    local ok, all = pcall(TCol.GetAllAppearanceSources, appearance.id)
+    if not (ok and type(all) == "table") then return sources, unnamed, own end
+    local listed, items, extras = {}, {}, {}
+    for _, source in ipairs(sources) do
+        listed[source.sourceID] = true
+        if source.itemID then items[source.itemID] = true end
     end
-    return sortedSources(infos)
+    for _, sourceID in ipairs(all) do
+        if not listed[sourceID] then
+            listed[sourceID] = true
+            local read, info = pcall(TCol.GetSourceInfo, sourceID)
+            local itemID = read and type(info) == "table" and info.itemID
+            if itemID and not items[itemID] then
+                if info.name or Appearances.ItemName(itemID) then
+                    items[itemID] = true
+                    extras[#extras + 1] = info
+                else
+                    unnamed[#unnamed + 1] = itemID
+                end
+            end
+        end
+    end
+    for _, info in ipairs(sortedSources(extras)) do sources[#sources + 1] = info end
+    return sources, unnamed, own
 end
 
 -- The source a tile is dressed with: the first of the category's sources

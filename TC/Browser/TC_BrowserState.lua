@@ -473,21 +473,23 @@ local function sourceTypes()
 end
 
 -- The Source entries of an appearance: the type of each of its sources as
--- the tile tooltip reads them (TC.Appearances.Sources, one
--- GetAppearanceSources call, no item data asked for), a type the filter
+-- the tile tooltip reads them (TC.Appearances.Sources, no item data asked
+-- for), a type the filter
 -- does not name, none or a read that raises as Other. Read once per visit,
 -- unless a source's type came back nil (Nilable before its item data is in,
--- AppearanceSourceDocumentation.lua:21; for some items for good, TC-43):
+-- AppearanceSourceDocumentation.lua:21; for some items for good, TC-43) or
+-- an extra source has no name yet (Sources leaves it out until it has):
 -- then it is kept only until the next Refresh or the next item names that
 -- arrive (unsure), and read again after, until every type is known.
 local function sourceKeys(appearance)
     local keys = sourcesOf[appearance.id] or unsure[appearance.id]
     if keys then return keys end
     keys = {}
-    local named, unknown = {}, false
+    local named = {}
     for _, entry in ipairs(sourceTypes()) do named[entry.key] = true end
-    local ok, sources = pcall(TC.Appearances.Sources, appearance)
+    local ok, sources, unnamed = pcall(TC.Appearances.Sources, appearance)
     if not ok then State.lastError = tostring(sources) end
+    local unknown = ok and type(unnamed) == "table" and unnamed[1] ~= nil
     for _, source in ipairs(ok and type(sources) == "table" and sources or {}) do
         local n = source.sourceType
         if n == nil then unknown = true end
@@ -1917,12 +1919,15 @@ function State.Wording()
 end
 
 -- The source the tooltip heads with (CollectionWardrobeUtil.
--- GetDefaultSourceIndex, CollectionsUtil.lua:3-39), else the first.
-local function headIndex(sources)
+-- GetDefaultSourceIndex, CollectionsUtil.lua:3-39), else the first; of
+-- the first own sources only (the category's, as Collections has them)
+-- when there are any, so an extra that gets its name later changes nothing.
+local function headIndex(sources, own)
     local pick = CollectionWardrobeUtil and CollectionWardrobeUtil.GetDefaultSourceIndex
     local ok, index = false, nil
-    if pick then ok, index = pcall(pick, sources) end
-    return ok and sources[index] and index or 1
+    local from = (own and own > 0 and own < #sources) and { unpack(sources, 1, own) } or sources
+    if pick then ok, index = pcall(pick, from) end
+    return ok and from[index] and index or 1
 end
 
 -- C_Item.GetItemInfo (ItemDocumentation.lua:626-656) of an item whose data
@@ -2038,15 +2043,26 @@ function State.TileTooltip(appearance)
     local c = { white = fontColour("HIGHLIGHT_FONT_COLOR", 1, 1, 1), normal = fontColour("NORMAL_FONT_COLOR", 1, 0.82, 0),
         green = fontColour("GREEN_FONT_COLOR", 0.1, 1, 0.1), red = fontColour("RED_FONT_COLOR", 1, 0.125, 0.125),
         grey = fontColour("GRAY_FONT_COLOR", 0.5, 0.5, 0.5), lightBlue = fontColour("LIGHTBLUE_FONT_COLOR", 0.53, 0.67, 1) }
-    local sources = TC.Appearances.Sources(appearance)
-    local lines, missing = {}, {}
+    local sources, missing, own = TC.Appearances.Sources(appearance)
+    local lines = {}
     for _, source in ipairs(sources) do
         if not source.name and source.itemID then missing[#missing + 1] = source.itemID end
     end
     if missing[1] and not away then TC.Appearances.LoadNames(missing) end
-    local head = sources[1] and headIndex(sources)
+    local head = sources[1] and headIndex(sources, own)
+    -- for sale, the cheapest item for sale heads (2026-12-02 in-game report: the
+    -- Native Pants tile was headed "Lace Pants", a quest source), named as its
+    -- variant when known
+    local result = forSaleResult(appearance.id)
+    local cheapest = result and result.rows[1]
+    for i, source in ipairs(cheapest and sources or {}) do
+        if source.itemID == cheapest.itemKey.itemID then head = i break end
+    end
     if head then
         local name, colour = sourceName(sources[head], c)
+        if cheapest and sources[head].itemID == cheapest.itemKey.itemID then
+            name = variantNames[keyText(cheapest.itemKey)] or name
+        end
         lines[1] = { text = name, color = colour }
         headLines(lines, sources[head], c, MAX_DROPS)
     end
@@ -2056,7 +2072,6 @@ function State.TileTooltip(appearance)
     if waiting and not collected[appearance.id] then
         tail[1], tail[2] = { text = " " }, { text = pendingTexts()[waiting], color = c.white, wrap = true }
     end
-    local result = forSaleResult(appearance.id)
     if result then
         tail[#tail + 1] = { text = " " }
         local first = result.rows[1]

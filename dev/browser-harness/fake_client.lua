@@ -177,7 +177,11 @@ end
 --                   still naming the category (measured in game on
 --                   2026-12-02: appearance 64241, legs 323 of 323, none of
 --                   them it); one whose sourcesNil is true gets nil from
---                   GetAppearanceSources.
+--                   GetAppearanceSources. One's categoryOmits ({ [sourceID]
+--                   = true }): GetAppearanceSources leaves those sources
+--                   out, GetAllAppearanceSources and GetSourceInfo still
+--                   give them (measured in game on 2026-12-02: appearance
+--                   65955, of 159424 and 161231 only 159424).
 --   filterLag      when a SetSearchAndFilterCategory write reaches a list
 --                   read: nil at once, "frame" on the next frame, "never"
 --   filterCategoryFires  SetSearchAndFilterCategory fires
@@ -1635,10 +1639,12 @@ function Fake.new(opts)
             for i, s in ipairs(a.sources) do
                 local itemID = (opts.sourceItems or {})[s] or s
                 local loaded = isLoaded(itemID)
-                infos[i] = { sourceID = s, visualID = id, itemID = itemID, isCollected = collectedSources[s] == true,
-                    sourceType = a.sourceTypes and a.sourceTypes[i] or 4, isValidSourceForPlayer = true,
-                    name = loaded and itemDef(itemID).name or nil, quality = loaded and itemDef(itemID).quality or nil,
-                    useError = (opts.useErrors or {})[s] }
+                if not (a.categoryOmits and a.categoryOmits[s]) then
+                    infos[#infos + 1] = { sourceID = s, visualID = id, itemID = itemID, isCollected = collectedSources[s] == true,
+                        sourceType = a.sourceTypes and a.sourceTypes[i] or 4, isValidSourceForPlayer = true,
+                        name = loaded and itemDef(itemID).name or nil, quality = loaded and itemDef(itemID).quality or nil,
+                        useError = (opts.useErrors or {})[s] }
+                end
             end
             return infos
         end,
