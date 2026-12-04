@@ -76,6 +76,8 @@ local FADE_HEIGHT = 16
 -- slot, without that the question mark
 -- (Blizzard_EncounterJournal/Mainline/Blizzard_EncounterJournal.lua:239).
 local ICON_SIZE, ICON_BORDER_SIZE = 28, 32
+-- A row's own icon, on the name's line.
+local ROW_ICON_SIZE = 16
 local ICON_BORDER_ATLAS = "auctionhouse-itemicon-small-border"
 local QUESTION_MARK = "Interface\\Icons\\INV_Misc_QuestionMark"
 -- A found row's Buy button: BUY_WIDTH, or wider for a longer word (i18n
@@ -754,6 +756,7 @@ local function newFlyout(panel, level, overTile)
         row:EnableMouse(true)
         row:SetScript("OnEnter", function() row.highlight:Show() end)
         row:SetScript("OnLeave", function() row.highlight:Hide() end)
+        row.updateTooltip = TC.Buy.ItemTooltip(row, function() return row.item end)
         -- Shift links the row's item in chat, Ctrl previews it (State.ClickRow);
         -- a plain click does nothing
         row:SetScript("OnMouseUp", function(_, button)
@@ -761,10 +764,14 @@ local function newFlyout(panel, level, overTile)
         end)
         row:EnableMouseWheel(true)
         row:SetScript("OnMouseWheel", function(_, delta) scroll(delta) end)
+        row.icon = row:CreateTexture(nil, "ARTWORK")
+        row.icon:SetSize(ROW_ICON_SIZE, ROW_ICON_SIZE)
+        row.icon:SetPoint("TOPLEFT", row, "TOPLEFT", 2, -2)
         row.name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        row.name:SetPoint("TOPLEFT", row, "TOPLEFT", 2, -4)
-        row.name:SetWidth(FLY_INSIDE - 12)
+        row.name:SetPoint("TOPLEFT", row, "TOPLEFT", 4 + ROW_ICON_SIZE, -4)
+        row.name:SetWidth(FLY_INSIDE - 14 - ROW_ICON_SIZE)
         row.name:SetJustifyH("LEFT")
+        row.name:SetWordWrap(false)
         row.forSale = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         row.forSale:SetPoint("TOPLEFT", row, "TOPLEFT", 2, -22)
         row.forSale:SetWordWrap(false)
@@ -894,6 +901,10 @@ local function newFlyout(panel, level, overTile)
                     row.price:SetPoint("TOPRIGHT", row, "TOPRIGHT", -10, -22)
                 end
                 setName(row.name, shownRow.name, shownRow.quality)
+                local item = shownRow.item
+                row.item = item
+                row.icon:SetTexture(TC.Buy.ItemIcon(type(item) == "table" and item.itemID or item))
+                row.updateTooltip()
                 row.forSale:SetWidth(0)
                 row.forSale:SetText(checking and "-" or shownRow.forSale or "")
                 row.price:SetText(shownRow.money and moneyMarkup(shownRow.money) or "")

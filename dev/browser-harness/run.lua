@@ -7118,6 +7118,169 @@ test("flyout row: a click without a modifier, or with another button, leaves the
     noErrors(c, "plain click")
 end)
 
+-- The item tooltip of a flyout row and of the Buy window.
+do
+local function enter(frame) frame.scripts.OnEnter(frame) end
+local function leave(frame) frame.scripts.OnLeave(frame) end
+-- what GameTooltip shows for the frame, nil when nothing
+local function tip(frame)
+    return GameTooltip:IsShown() and GameTooltip:GetOwner() == frame and GameTooltip.showing or nil
+end
+-- the hovered line of the open Buy window
+local function buyItem(c)
+    return find(c, function(w) return w.kind == "Frame" and w.scripts.OnEnter and under(w, dialogOf(c)) end)
+end
+
+test("item tooltip: pointing at a flyout row shows that row's item, suffix included; leaving hides it; nothing is sent", function()
+    local c, rows = modifiedClickFlyout()
+    local id = TC.BrowserState.View().list.rows[1].itemID
+    local sends, searches = #c.ah.sends, #c.ah.searches
+    equal(rows[1].icon.calls.SetTexture[1], 100000 + id, "the row's icon")
+    enter(rows[1])
+    equal(tip(rows[1]), "key " .. id .. ":0:1", "the first row's suffix")
+    leave(rows[1])
+    equal(GameTooltip:IsShown(), false, "hidden on leaving")
+    c.ah.sampleLinks[id .. ":2"] = "|Hitem:" .. id .. "::::::2|h[Item of the Owl]|h"
+    enter(rows[2])
+    equal(tip(rows[2]), c.ah.sampleLinks[id .. ":2"], "the second row's sample link, as Blizzard's rows")
+    check(rows[2].highlight:IsShown(), "the row's highlight still shows")
+    check(visible(itemListFrame(c)), "the flyout stays open")
+    c.advance(5)
+    equal(#c.ah.sends, sends, "browses")
+    equal(#c.ah.searches, searches, "searches")
+    noErrors(c, "row tooltip")
+end)
+
+test("flyout row: a long item name stays on one line and does not wrap onto the price line", function()
+    local items = {}
+    local c, tabs = visitTwice({ items = items })
+    tabs[1].scripts.OnClick(tabs[1])
+    local frames = tileFrames(c)
+    local itemID = frames[24].appearance.id * 10 + 1
+    items[itemID] = { name = "Glimmering Mail Boots of the Owl", quality = 2, bindType = 2, subType = "Mail", classID = 4, subClassID = 3 }
+    c.ah.listings = { listing("Glimmering Mail Boots of the Owl", itemID, 100, { itemSuffix = 1 }) }
+    c.click(frames[24].button)
+    c.advance(10)
+    c.click(frames[24].button)
+    local fly = itemListFrame(c)
+    local row = findAll(c, function(w) return w.kind == "Frame" and w.parent == fly and w.scripts.OnMouseUp and visible(w) end)[1]
+    local name = find(c, function(w) return w.kind == "FontString" and w.parent == row and w.text == "Glimmering Mail Boots of the Owl" end)
+    check(name, "the row shows the long name")
+    -- the fake measures a wrapped line count from the width alone (24 here),
+    -- so the check is the call that stops the wrapping
+    check(name:GetStringHeight() > 12 and name.calls.SetWordWrap and name.calls.SetWordWrap[1] == false,
+        "the name is wider than its box, so it must not wrap")
+    noErrors(c, "long name")
+end)
+
+test("item tooltip: a row reused for another item shows the new one; a closed flyout or tab leaves none", function()
+    local c, tabs = visitTwice()
+    tabs[1].scripts.OnClick(tabs[1])
+    local frames = tileFrames(c)
+    local id = frames[24].appearance.id * 10 + 1
+    for n = 1, 6 do c.ah.listings[n] = listing("Item " .. id, id, n * 100, { itemSuffix = n }) end
+    c.click(frames[24].button)
+    c.advance(10)
+    c.click(frames[24].button)
+    local fly = itemListFrame(c)
+    local row = findAll(c, function(w) return w.parent == fly and w.scripts.OnMouseUp and visible(w) end)[1]
+    enter(row)
+    equal(tip(row), "key " .. id .. ":0:1", "the first item")
+    local sets = GameTooltip.sets
+    fly.scripts.OnUpdate(fly, 20)
+    equal(GameTooltip.sets, sets, "a redraw of the same item leaves the tooltip alone")
+    fly.scripts.OnMouseWheel(fly, -1)
+    equal(tip(row), "key " .. id .. ":0:2", "the item scrolled under the pointer")
+    c.click(frames[24].button)
+    check(not visible(fly), "the flyout closed")
+    equal(GameTooltip:IsShown(), false, "no tooltip with the flyout closed")
+    c.click(frames[24].button)
+    equal(GameTooltip:IsShown(), false, "none when it opens again")
+    enter(row)
+    check(tip(row), "shown again")
+    c.closeAuction()
+    equal(GameTooltip:IsShown(), false, "none with the auction house closed")
+    noErrors(c, "reused row")
+end)
+
+test("item tooltip: a row of an item not for sale shows the item itself", function()
+    local c, tabs = visitTwice()
+    tabs[1].scripts.OnClick(tabs[1])
+    local frames = tileFrames(c)
+    local id = frames[2].appearance.id * 10 + 1
+    c.click(frames[2].button)
+    c.advance(10)
+    c.click(frames[2].button)
+    equal(TC.BrowserState.View().list.state, "not for sale", "not for sale")
+    local fly = itemListFrame(c)
+    local row = findAll(c, function(w) return w.parent == fly and w.scripts.OnMouseUp and visible(w) end)[1]
+    enter(row)
+    equal(tip(row), "id " .. id, "the item by its id")
+    noErrors(c, "not for sale")
+end)
+
+test("item tooltip: the Buy window shows the item variant, then the very auction offered; closing it hides the tooltip", function()
+    local owl = "|Hitem:501::::::7|h[Willow Boots of the Owl]|h"
+    local c = buyWhole({ results = { auction(8, 900, { itemLink = "|Hitem:501|h[dearer]|h" }), auction(7, 500, { itemLink = owl }) } })
+    c.click(rowBuy(c))
+    local item, searches = buyItem(c), nil
+    enter(item)
+    equal(tip(item), "key 501:0:0", "the variant while it looks for the auction")
+    equal(dialogOf(c).icon.calls.SetTexture[1], 100501, "the icon")
+    c.advance(0.6)
+    equal(tip(item), owl, "the cheapest auction's own link")
+    searches = #c.ah.searches
+    leave(item)
+    equal(GameTooltip:IsShown(), false, "hidden on leaving")
+    enter(item)
+    c.advance(2)
+    equal(#c.ah.searches, searches, "pointing at it searches nothing")
+    c.click(dialogOf(c).closeButton)
+    equal(GameTooltip:IsShown(), false, "hidden with the window")
+    equal(#c.ah.bids, 0, "bids")
+    noErrors(c, "buy tooltip")
+end)
+
+test("item tooltip: without data, or without the client's calls, nothing raises; the data's arrival shows it", function()
+    local c = buyWhole()
+    local fly = itemListFrame(c)
+    local row = findAll(c, function(w) return w.parent == fly and w.scripts.OnMouseUp and visible(w) end)[1]
+    local getIcon = C_Item.GetItemIconByID
+    C_Item.GetItemIconByID = nil
+    c.noTooltipData = true
+    enter(row)
+    equal(tip(row), nil, "no data, no tooltip")
+    c.fire("ITEM_KEY_ITEM_INFO_RECEIVED", 501)
+    c.advance(0.1)
+    equal(row.icon.calls.SetTexture[1], "Interface\\Icons\\INV_Misc_QuestionMark", "no icon yet")
+    C_Item.GetItemIconByID, c.noTooltipData = getIcon, nil
+    c.fire("ITEM_KEY_ITEM_INFO_RECEIVED", 501)
+    c.advance(0.1)
+    equal(tip(row), "key 501:0:0", "shown once the data is there")
+    equal(row.icon.calls.SetTexture[1], 100501, "and the icon")
+    leave(row)
+    for _, name in ipairs({ "SetItemKey", "SetOwner", "GetOwner" }) do
+        local old = GameTooltip[name]
+        GameTooltip[name] = function() error("fake: " .. name .. " failed") end
+        enter(row)
+        leave(row)
+        GameTooltip[name] = old
+    end
+    local tooltip = GameTooltip
+    GameTooltip = nil
+    local ok, err = pcall(function()
+        enter(row)
+        leave(row)
+        openDialog(c)
+        enter(buyItem(c))
+        c.click(dialogOf(c).closeButton)
+    end)
+    GameTooltip = tooltip
+    check(ok, "no GameTooltip: " .. tostring(err))
+    noErrors(c, "missing calls")
+end)
+end
+
 test("B whole: a second click on the open tile, the close mark, Escape, a click outside, an arrow and the wheel close the flyout", function()
     local c, tabs = visitTwice()
     tabs[1].scripts.OnClick(tabs[1])

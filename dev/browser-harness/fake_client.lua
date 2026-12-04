@@ -656,6 +656,24 @@ function Fake.new(opts)
         -- TooltipDataHandlerMixin:GetPrimaryTooltipInfo (TooltipDataHandler.lua:393):
         -- the info c.hoverItem was given, such as { getterName = "GetBagItem" }
         function t:GetPrimaryTooltipInfo() return self.info end
+        -- An item by link, auction house item key or id, kept as text in
+        -- showing; c.noTooltipData: the client has no data for it yet, so the
+        -- tooltip hides (TooltipDataHandler.lua:263-269). It runs the item
+        -- post-calls and shows itself.
+        local function showItem(self, what, itemLink)
+            self.sets = (self.sets or 0) + 1
+            if c.noTooltipData then return self:Hide() end
+            self.showing, self.item = what, itemLink
+            for _, post in ipairs(c.postCalls) do
+                if post.dataType == Enum.TooltipDataType.Item then post.fn(self, { type = post.dataType }) end
+            end
+            self:Show()
+        end
+        function t:SetHyperlink(itemLink) showItem(self, itemLink, itemLink) end
+        function t:SetItemKey(itemID, itemLevel, itemSuffix)
+            showItem(self, ("key %d:%d:%d"):format(itemID, itemLevel, itemSuffix), "|Hitem:" .. itemID .. "|h[Item]|h")
+        end
+        function t:SetItemByID(itemID) showItem(self, "id " .. itemID, "|Hitem:" .. itemID .. "|h[Item]|h") end
         return t
     end
     GameTooltip = newTooltip("GameTooltip")
@@ -1256,7 +1274,7 @@ function Fake.new(opts)
     -- instead of rows; neverReady: the throttle stays closed once closed.
     local ah = { ready = true, sends = {}, more = {}, listings = {}, keyNames = {}, pageSize = 500,
         answerDelay = 0.25, readyDelay = 0.3, readyEvent = true, keyInfoCalls = 0, keyAsked = {}, keyKnown = {}, keyCount = {},
-        keyEvent = true, keyNever = {}, searches = {}, searchListings = {}, searchResults = {}, dropSearches = 0,
+        keyEvent = true, keyNever = {}, searches = {}, searchListings = {}, searchResults = {}, sampleLinks = {}, dropSearches = 0,
         searchRepeat = true, repeatDelay = 0.3, bids = {}, bidOutcome = "completed", bidError = 4 }
     c.ah = ah
     local function closeThrottle()
@@ -1371,6 +1389,11 @@ function Fake.new(opts)
                 if ah.searchRepeat then after(ah.repeatDelay, deliver) end
             end)
         end,
+        -- sampleLinks[text]: the link of an item in the key's results
+        GetItemKeySampleLink = function(itemKey)
+            return ah.sampleLinks[itemKey.itemID .. ":" .. itemKey.itemSuffix]
+        end,
+        GetItemKeyRequiredLevel = function() return 10 end,
         GetNumItemSearchResults = function(itemKey)
             misuse(type(itemKey) == "table", "GetNumItemSearchResults with " .. type(itemKey))
             return #(ah.searchResults[itemKey.itemID .. ":" .. itemKey.itemSuffix] or {})

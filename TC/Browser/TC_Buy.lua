@@ -42,6 +42,8 @@ end
 -- 11 at alpha 0.8 (:96-108) with a 60 spinner (:109-114). Its mixin drives
 -- commodity purchases, so the layout is copied, not inherited.
 local BOX_WIDTH, TEXT_WIDTH, TOP, GAP, BUTTONS = 420, 360, 17, 7, 18 + 22 + 13
+-- The item's icon beside the name, as high as fits between the lines.
+local ICON_SIZE = 28
 
 -- parent: the browser's panel (Attach). dialog: the frame, made on the
 -- first Start. flow: the purchase the dialog is open for, from Start until
@@ -122,6 +124,72 @@ local function moneyMarkup(copper)
     return table.concat(words, " ")
 end
 
+-- An item's icon (C_Item.GetItemIconByID, ItemDocumentation.lua:611-623; no
+-- auction house read), or the question mark until the client has it.
+function Buy.ItemIcon(itemID)
+    local ok, icon = pcall(function() return C_Item.GetItemIconByID(itemID) end)
+    return ok and icon or "Interface\\Icons\\INV_Misc_QuestionMark"
+end
+
+-- Fills GameTooltip with an item as the auction house's own rows do
+-- (Blizzard_AuctionHouseUI/Mainline/Blizzard_AuctionHouseUtil.lua:52-109):
+-- an auction's link, else for an item key the sample link of its results,
+-- else the key with its level and suffix. A number is a plain item id. None
+-- of the calls queries the auction house (Blizzard makes them on hover too).
+local function fillTooltip(item)
+    local AH = C_AuctionHouse
+    if type(item) == "table" then
+        local link = AH.GetItemKeySampleLink and AH.GetItemKeySampleLink(item)
+        if not link then
+            return GameTooltip:SetItemKey(item.itemID, item.itemLevel, item.itemSuffix,
+                AH.GetItemKeyRequiredLevel and AH.GetItemKeyRequiredLevel(item))
+        end
+        item = link
+    end
+    if type(item) == "string" then return GameTooltip:SetHyperlink(item, nil, nil, true) end
+    GameTooltip:SetItemByID(item)
+end
+
+-- Gives a frame the game's tooltip of the item itemOf() answers, while the
+-- pointer is over it. Answers a function for the frame's redraws: another
+-- item replaces the tooltip, none hides it, and one the client had no data
+-- for is tried again (a shown tooltip follows its data by itself,
+-- GameTooltip.lua:969-975). The tooltip stands beside the frame, on the side
+-- with more room, as a bag item's does (ContainerFrame.lua:1624-1634).
+function Buy.ItemTooltip(frame, itemOf)
+    local over, item = false, nil
+    local function hide()
+        item = nil
+        pcall(function()
+            if not GameTooltip.GetOwner or GameTooltip:GetOwner() == frame then GameTooltip:Hide() end
+        end)
+    end
+    local function update()
+        if not over then return end
+        local now = itemOf()
+        if not now then return hide() end
+        pcall(function()
+            if now == item and GameTooltip:IsShown() then return end
+            hide()
+            item = now
+            local right = frame:GetRight()
+            GameTooltip:SetOwner(frame, right and right >= GetScreenWidth() / 2 and "ANCHOR_LEFT" or "ANCHOR_RIGHT")
+            fillTooltip(now)
+        end)
+    end
+    local function leave()
+        over = false
+        hide()
+    end
+    frame:HookScript("OnEnter", function()
+        over = true
+        update()
+    end)
+    frame:HookScript("OnLeave", leave)
+    frame:HookScript("OnHide", leave)
+    return update
+end
+
 -- A text's height for the layout; an estimate where the client gives none.
 local function heightOf(text)
     local h = text.GetStringHeight and text:GetStringHeight()
@@ -167,6 +235,11 @@ local function draw()
         r, g, b = C_Item.GetItemQualityColor(variant.quality)
     end
     setLine(d.nameText, variant.name or "-", r, g, b)
+    d.icon:SetTexture(Buy.ItemIcon(variant.itemKey.itemID))
+    local nameWidth = d.nameText:GetStringWidth()
+    d.icon:ClearAllPoints()
+    d.icon:SetPoint("RIGHT", d.nameText, "CENTER", -((type(nameWidth) == "number" and nameWidth or 0) / 2) - 4, 0)
+    d.updateTooltip()
     local lead, changed, hint, short
     local offer = f.state == "ready" or f.state == "buying"
     if f.state == "finding" then
@@ -253,7 +326,7 @@ end
 -- one reads nothing more.
 local search, tick
 local function offer(f, best)
-    f.state, f.auctionID, f.amount = "ready", best.auctionID, best.buyoutAmount
+    f.state, f.auctionID, f.amount, f.itemLink = "ready", best.auctionID, best.buyoutAmount, best.itemLink
     -- a new offer is a new buyout, with its own 5-second limit
     f.offers, f.limited = (f.offers or 0) + 1, nil
     ticker = C_Timer.NewTicker(POLL, tick)
@@ -285,7 +358,7 @@ end
 -- offers what it finds. That offer is bought only by a new click on Buy.
 local function retry(f)
     buying = nil
-    f.state, f.refused, f.tried, f.auctionID, f.amount = "finding", true, f.amount, nil, nil
+    f.state, f.refused, f.tried, f.auctionID, f.amount, f.itemLink = "finding", true, f.amount, nil, nil, nil
     search(f)
     xpcall(draw, report)
 end
@@ -501,6 +574,19 @@ local function newDialog(panel)
     local content = CreateFrame("Frame", nil, box)
     content:SetAllPoints(box)
     frame.nameText = newText(content, "GameFontHighlightLarge")
+    -- the icon beside the name; pointing at their line shows the tooltip of
+    -- the auction offered, of the item variant until there is one. The line
+    -- is wider than the buttons, so a tooltip beside it covers neither.
+    frame.nameText:SetWidth(TEXT_WIDTH - 2 * (ICON_SIZE + 4))
+    frame.icon = content:CreateTexture(nil, "ARTWORK")
+    frame.icon:SetSize(ICON_SIZE, ICON_SIZE)
+    local item = CreateFrame("Frame", nil, content)
+    item:SetPoint("TOPLEFT", frame.nameText, "TOPLEFT", -(ICON_SIZE + 4), 6)
+    item:SetPoint("BOTTOMRIGHT", frame.nameText, "BOTTOMRIGHT", ICON_SIZE + 4, -6)
+    item:EnableMouse(true)
+    frame.updateTooltip = Buy.ItemTooltip(item, function()
+        return flow and (flow.itemLink or flow.variant.itemKey)
+    end)
     frame.leadText = newText(content, "GameFontHighlight")
     -- the price in Blizzard's money display with the auction house's coins,
     -- sized to fit (Blizzard_AuctionHouseBuyDialog.xml:71-80;

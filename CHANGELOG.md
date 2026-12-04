@@ -1,8 +1,9 @@
 # Changelog
 
-## 1.1.5 (unreleased)
+## 1.1.5 (2026-12-04)
 
 - New: Ctrl-click a look on the Appearances tab to try it on in the dressing room.
+- New: the item list of a look and the Buy window show each item's icon, and its tooltip when you point at it.
 
 ## 1.1.4 (2026-12-02)
 

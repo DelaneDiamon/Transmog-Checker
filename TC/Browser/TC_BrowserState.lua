@@ -1539,7 +1539,7 @@ local function itemBind(itemID, know)
 end
 
 local function itemRows(out, items)
-    for i, item in ipairs(items or {}) do out.rows[i] = { name = item.name, quality = item.quality } end
+    for i, item in ipairs(items or {}) do out.rows[i] = { name = item.name, quality = item.quality, item = item.itemID } end
 end
 
 -- The flyout of the open appearance (spec 2.6, layout B section 6): head,
@@ -1548,7 +1548,8 @@ end
 -- check", or "not checked" after a check was stopped by leaving the tab,
 -- which lists the items it had learnt. The body comes from the newest read,
 -- a check or the slot's scan. A row's name is nil while it has not loaded;
--- a found row carries its item's id, for the head's icon.
+-- a found row carries its item's id, for the head's icon. item: what the
+-- row's icon and tooltip show, a found row's item key, else the item's id.
 -- The foot's button is off while a check runs. With an armor type chosen,
 -- only the items of that type are listed, in the rows and in the head.
 local function itemList()
@@ -1626,6 +1627,7 @@ local function itemList()
             local name, quality = row.name, row.quality
             if not name then name, quality = itemOwn(row.itemKey.itemID, know) end
             out.rows[i] = { name = variantName(row.itemKey) or name, quality = quality, itemID = row.itemKey.itemID,
+                item = row.itemKey,
                 forSale = "x" .. row.totalQuantity, money = parts, price = moneyText(parts) }
             if buyable then
                 out.rows[i].buy = { enabled = not readsRunning(), variant = { itemKey = row.itemKey,
