@@ -14072,6 +14072,107 @@ test("camera: on a weapon slot an unlisted look takes a camera of its own catego
     noMisuse(c)
 end)
 
+---------------------------------------------------------------- Ctrl-click on a tile
+
+-- A click on a tile with the DRESSUP modifier previews its look through
+-- DressUpCollectionAppearance (DressUpFrames.lua:110) and does nothing else.
+local function noOtherEffect(c, sends, what)
+    c.advance(10)
+    equal(#c.ah.sends, sends, what .. ": no check or search sent")
+    equal(state().View().list, nil, what .. ": no flyout")
+    equal(state().View().tiles[1].strip, nil, what .. ": nothing checked")
+end
+
+test("dress-up: Ctrl on a listed tile previews its display source with its slot and category; no flyout, no check", function()
+    local c = bootState({ appearances = Fake.appearances(10, 0, CAT.Legs, 2000) })
+    state().SelectSlot("legs")
+    state().SetFilter("all")
+    local tile = state().View().tiles[1]
+    local sends = #c.ah.sends
+    c.modifier = "DRESSUP"
+    state().ClickTile(tile.appearance)
+    equal(#c.dressUps, 1, "one preview")
+    equal(c.dressUps[1].sourceID, TC.Appearances.DisplaySource(tile.appearance), "the tile's display source")
+    equal(c.dressUps[1].location.made, true, "Blizzard's location")
+    equal(c.dressUps[1].location.slotID, 7, "legs")
+    equal(c.dressUps[1].categoryID, CAT.Legs, "the category")
+    noOtherEffect(c, sends, "listed")
+    noMisuse(c)
+end)
+
+test("dress-up: Ctrl on an unlisted tile previews the fallback source", function()
+    local c = outsideState({ [WOOLLIES_ITEM] = 272 })
+    c.appearanceOfSource[WOOLLIES_ITEM][1].sourcesNil = true
+    sweep()
+    c.advance(10)
+    local tile = tileOf(WOOLLIES)
+    local sends = #c.ah.sends
+    c.modifier = "DRESSUP"
+    state().ClickTile(tile.appearance)
+    equal(#c.dressUps, 1, "one preview")
+    equal(c.dressUps[1].sourceID, WOOLLIES_ITEM, "the source of GetAllAppearanceSources")
+    equal(state().View().list, nil, "no flyout")
+    equal(#c.ah.sends, sends, "nothing sent")
+    noMisuse(c)
+end)
+
+test("dress-up: Ctrl on a weapon tile previews its source with the weapon's category", function()
+    local c = slotState()
+    state().SetFilter("all")
+    state().SelectSlot("mainhand")
+    c.advance(1)
+    state().SelectWeaponType(CAT.Dagger)
+    local tile = state().View().tiles[1]
+    c.modifier = "DRESSUP"
+    state().ClickTile(tile.appearance)
+    equal(#c.dressUps, 1, "one preview")
+    equal(c.dressUps[1].sourceID, tile.appearance.id * 10 + 3, "the dagger's display source")
+    equal(c.dressUps[1].location.slotID, 16, "main hand")
+    equal(c.dressUps[1].categoryID, CAT.Dagger, "the weapon category, as Collections passes it")
+    noMisuse(c)
+end)
+
+test("dress-up: a placeholder tile, a look with no source or a client without the function does nothing and raises nothing", function()
+    local c, tabs = visitTwice({ appearances = Fake.appearances(10, 0, CAT.Legs, 2000) })
+    tabs[1].scripts.OnClick(tabs[1])
+    state().SelectSlot("legs")
+    state().SetFilter("all")
+    c.advance(1)
+    local frames = tileFrames(c)
+    c.modifier = "DRESSUP"
+    frames[1].appearance = nil
+    c.click(frames[1].button)
+    equal(#c.dressUps, 0, "a placeholder previews nothing")
+    c.click(frames[2].button)
+    equal(#c.dressUps, 1, "a tile with a look does")
+    state().ClickTile({ id = 1, slot = "nonsense" })
+    state().ClickTile({ id = 1, slot = "legs", category = CAT.Legs, categories = {} })
+    equal(#c.dressUps, 1, "an unknown slot and a look with no source preview nothing")
+    local call = DressUpCollectionAppearance
+    DressUpCollectionAppearance = nil
+    state().ClickTile(state().View().tiles[1].appearance)
+    DressUpCollectionAppearance = function() error("fake: dress-up failed") end
+    state().ClickTile(state().View().tiles[1].appearance)
+    DressUpCollectionAppearance = call
+    equal(#c.dressUps, 1, "no call without the function or when it raises")
+    equal(state().View().list, nil, "and no flyout")
+end)
+
+test("dress-up: without the modifier a click behaves as before and makes no preview", function()
+    local c = bootState({ appearances = Fake.appearances(10, 0, CAT.Legs, 2000) })
+    state().SelectSlot("legs")
+    state().SetFilter("all")
+    local tile = state().View().tiles[1]
+    local sends = #c.ah.sends
+    state().ClickTile(tile.appearance)
+    c.advance(10)
+    equal(#c.dressUps, 0, "no preview")
+    check(#c.ah.sends > sends, "the check started")
+    c.modifier = "CHATLINK"
+    state().ClickTile(state().View().tiles[2].appearance)
+    equal(#c.dressUps, 0, "a Shift-click makes no preview either")
+    noMisuse(c)
+end)
 end)()
 
 ---------------------------------------------------------------- Jump to an item's look (State.ShowLook)

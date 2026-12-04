@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.5 (unreleased)
+
+- New: Ctrl-click a look on the Appearances tab to try it on in the dressing room.
+
 ## 1.1.4 (2026-12-02)
 
 - New: Shift-click an item in a look's item list on the Appearances tab to link it in chat; Ctrl-click previews it in the dressing room.

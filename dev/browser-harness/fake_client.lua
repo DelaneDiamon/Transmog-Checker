@@ -137,6 +137,7 @@ end
 --   sourceItems     { [sourceID] = itemID } (default: the source id itself)
 --   sourceInfoNil   GetSourceInfo answers nothing
 --   noModifiedClick IsModifiedClick and HandleModifiedItemClick are nil
+--   noDressUp       DressUpCollectionAppearance is nil
 --   noAuctionHouse  C_AuctionHouse is nil
 --   noAuction       a list of C_AuctionHouse function names that are nil
 --   noTimer         C_Timer is nil
@@ -1225,6 +1226,20 @@ function Fake.new(opts)
         c.modifiedClicks[#c.modifiedClicks + 1] = link
         return c.modifier ~= nil
     end or nil
+    -- The dressing room (DressUpFrames.lua:110-164): DressUpCollectionAppearance
+    -- records its three arguments in c.dressUps. noDressUp: it is nil.
+    -- TransmogUtil.CreateTransmogLocation (Blizzard_TransmogShared.lua:168-190)
+    -- answers a location marked made.
+    c.dressUps = {}
+    DressUpCollectionAppearance = not opts.noDressUp and function(sourceID, location, categoryID)
+        misuse(type(sourceID) == "number" and type(location) == "table" and type(location.slotID) == "number",
+            "DressUpCollectionAppearance with " .. tostring(sourceID) .. ", " .. type(location))
+        c.dressUps[#c.dressUps + 1] = { sourceID = sourceID, location = location, categoryID = categoryID }
+        return true
+    end or nil
+    TransmogUtil = { CreateTransmogLocation = function(slotID, transmogType, isSecondary)
+        return { slotID = slotID, transmogType = transmogType, isSecondary = isSecondary, made = true }
+    end }
     -- The active chat edit box (ChatFrameUtil.GetActiveWindow,
     -- Blizzard_ChatFrameBase/Shared/ChatFrameUtil.lua:511-513): c.activeChat,
     -- nil while no chat box is open.

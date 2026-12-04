@@ -1350,6 +1350,30 @@ local function closeList()
     notify()
 end
 
+-- A click with the DRESSUP modifier (Ctrl) on a tile previews its look in the
+-- dressing room, as Collections does on an item model: ItemModelBaseMixin:
+-- OnMouseDown (Blizzard_TransmogShared.lua:759-760) calls the items frame's
+-- DressUpVisual (Blizzard_Wardrobe.lua:667-671), which calls
+-- DressUpCollectionAppearance(sourceID, transmogLocation, categoryID)
+-- (DressUpFrames.lua:110-164) for the look's first source, collected or not;
+-- the category makes a weapon go to the hand it fits. Paths of the forever
+-- branch of Gethe/wow-ui-source. Answers true when the modifier is down, the
+-- click being taken even when nothing can be previewed.
+local function tryOn(appearance)
+    if not (IsModifiedClick and IsModifiedClick("DRESSUP")) then return false end
+    local entry = TC.Slots[appearance.slot]
+    if not (DressUpCollectionAppearance and entry) then return true end
+    local ok, sourceID = pcall(TC.Appearances.DisplaySource, appearance)
+    if not (ok and sourceID) then return true end
+    local location
+    if TransmogUtil and TransmogUtil.CreateTransmogLocation and Enum and Enum.TransmogType then
+        local made, created = pcall(TransmogUtil.CreateTransmogLocation, entry.slotID, Enum.TransmogType.Appearance, false)
+        location = made and created or nil
+    end
+    pcall(DressUpCollectionAppearance, sourceID, location or { slotID = entry.slotID }, appearance.category)
+    return true
+end
+
 -- A click on a tile checks or opens, two different clicks. The open tile's
 -- click closes its flyout. A tile with a kept result (a check or a scan)
 -- opens its flyout, moving an open one. A tile whose check runs or waits
@@ -1357,6 +1381,7 @@ end
 -- opens nothing; the result lands on its strip. The page never changes.
 function State.ClickTile(appearance)
     if dialogOpen() then return end
+    if tryOn(appearance) then return end
     local id = appearance.id
     if view.open and view.open.id == id then return closeList() end
     local result = tileResult(id)
